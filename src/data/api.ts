@@ -1,12 +1,11 @@
 import type { User } from 'firebase/auth';
 import {
   addDoc, arrayUnion, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc,
-  updateDoc, where, writeBatch,
+  updateDoc, writeBatch,
 } from 'firebase/firestore';
 import { getFirebase } from '../firebase';
 import { dueDateIso, type PeriodKey, periodId, parsePeriodId } from '../lib/periods';
 import { planTemplateSync, templateExpenseId } from '../lib/sync';
-import { toIsoDate } from '../lib/format';
 import { DEFAULT_SETTINGS, type Expense, type PayKind, type PaySettings, type Settings, type Template } from '../lib/types';
 import { toExpense, toPeriod } from './convert';
 import {
@@ -109,16 +108,31 @@ function templateToExpense(t: Template) {
   };
 }
 
-export function setReceived(uid: string, pid: string, received: boolean, income: number | null) {
+/**
+ * Mark income as received (freezing the amount and the payout date) or back to "expected".
+ * The expected-income override (`income`) is never touched here, so un-receiving restores the plan as it was.
+ */
+export function setReceived(uid: string, key: PeriodKey, settings: Settings, received: boolean, receivedIncome: number | null) {
   return setDoc(
-    periodRef(uid, pid),
-    { received, receivedAt: received ? serverTimestamp() : null, income },
+    periodRef(uid, periodId(key)),
+    {
+      received,
+      receivedAt: received ? serverTimestamp() : null,
+      receivedIncome: received ? receivedIncome : null,
+      ...(received ? { dueDate: dueDateIso(key, settings) } : {}),
+    },
     { merge: true },
   );
 }
 
+/** Expected income for a period that has not been received yet (null → as in settings). */
 export function setPeriodIncome(uid: string, pid: string, income: number | null) {
   return setDoc(periodRef(uid, pid), { income }, { merge: true });
+}
+
+/** Correct the amount of income that was actually received. */
+export function setReceivedIncome(uid: string, pid: string, amount: number) {
+  return setDoc(periodRef(uid, pid), { receivedIncome: amount }, { merge: true });
 }
 
 // ---------- expenses ----------
@@ -183,9 +197,7 @@ export async function syncPeriodWithTemplates(
  * so planned lists follow the templates until the money actually arrives.
  */
 export async function syncOpenPeriods(uid: string, templates: Template[]) {
-  const since = new Date();
-  since.setDate(since.getDate() - 45);
-  const snap = await getDocs(query(periodsCol(uid), where('dueDate', '>=', toIsoDate(since))));
+  const snap = await getDocs(periodsCol(uid));
   const open = snap.docs.map(toPeriod).filter((p) => !p.received);
   await Promise.all(
     open.map(async (p) => {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Layers, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { formatMoney } from '../lib/format';
+import { payDaysError } from '../lib/periods';
 import { ExpenseIcon } from '../lib/icons';
 import { KIND_LABEL, type PayKind, type Settings, type Template } from '../lib/types';
 import { ExpenseForm, type ExpenseFormValue } from './ExpenseForm';
@@ -148,6 +149,9 @@ export function TemplatesTab({ templates, settings, onAdd, onUpdate, onDelete, o
           title={`Доход: ${KIND_LABEL[kind]}`}
           amount={pay.income}
           day={pay.day}
+          validateDay={(d) =>
+            kind === 'avans' ? payDaysError(d, settings.salary.day) : payDaysError(settings.avans.day, d)
+          }
           note="Используется как ожидаемый доход для новых периодов."
           onClose={() => setEditing(null)}
           onSubmit={({ amount, day }) => {

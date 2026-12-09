@@ -52,3 +52,18 @@ const MONTHS_PREP = [
 export function monthName(month: number): string {
   return MONTHS_PREP[month - 1] ?? '';
 }
+
+/** How many digits precede position `pos` in `text`. */
+export function digitsBefore(text: string, pos: number): number {
+  return text.slice(0, pos).replace(/\D/g, '').length;
+}
+
+/** Caret position in `formatted` right after its n-th digit (0 → start). */
+export function caretAfterDigits(formatted: string, n: number): number {
+  if (n <= 0) return 0;
+  let seen = 0;
+  for (let i = 0; i < formatted.length; i++) {
+    if (/\d/.test(formatted[i]) && ++seen === n) return i + 1;
+  }
+  return formatted.length;
+}

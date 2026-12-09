@@ -7,6 +7,8 @@ interface Props {
   amount: number;
   /** When set, the payout day is editable too. */
   day?: number;
+  /** Extra check for the payout day; returns an error text. */
+  validateDay?: (day: number) => string | null;
   note?: string;
   resetLabel?: string;
   onReset?: () => void;
@@ -14,12 +16,18 @@ interface Props {
   onClose: () => void;
 }
 
-export function IncomeForm({ title, amount, day, note, resetLabel, onReset, onSubmit, onClose }: Props) {
-  const [value, setValue] = useState(amount ? formatNumber(amount) : '');
+export function IncomeForm({ title, amount, day, validateDay, note, resetLabel, onReset, onSubmit, onClose }: Props) {
+  const [value, setValue] = useState(formatNumber(amount));
   const [dayValue, setDayValue] = useState(day ? String(day) : '');
   const parsed = parseAmount(value);
   const parsedDay = Number(dayValue);
-  const dayValid = day === undefined || (Number.isInteger(parsedDay) && parsedDay >= 1 && parsedDay <= 31);
+  const dayError =
+    day === undefined
+      ? null
+      : !Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 28
+        ? 'Число от 1 до 28.'
+        : validateDay?.(parsedDay) ?? null;
+  const dayValid = dayError === null;
   const valid = Number.isFinite(parsed) && parsed >= 0 && dayValid;
 
   const submit = (e: FormEvent) => {
@@ -49,6 +57,7 @@ export function IncomeForm({ title, amount, day, note, resetLabel, onReset, onSu
               value={dayValue}
               onChange={(e) => setDayValue(e.target.value.replace(/\D/g, '').slice(0, 2))}
             />
+            {dayError && dayValue !== '' && <p className="mt-1.5 text-xs text-rose-300">{dayError}</p>}
           </div>
         )}
         {note && <p className="text-xs text-slate-500">{note}</p>}

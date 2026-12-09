@@ -14,7 +14,8 @@ interface Props {
   onPrev: () => void;
   onNext: () => void;
   onGoCurrent: () => void;
-  onMakeCurrent: () => void;
+  /** Absent when this period can't be made current (it is older than the latest due payout). */
+  onMakeCurrent?: () => void;
   onReceive: () => void;
   onUnreceive: () => void;
   onEditIncome: () => void;
@@ -39,9 +40,11 @@ export function PeriodCard(p: Props) {
               <button className="text-sky-400 hover:underline" onClick={p.onGoCurrent}>
                 К текущему
               </button>
-              <button className="text-slate-400 hover:underline" onClick={p.onMakeCurrent}>
-                Сделать текущим
-              </button>
+              {p.onMakeCurrent && (
+                <button className="text-slate-400 hover:underline" onClick={p.onMakeCurrent}>
+                  Сделать текущим
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -58,7 +61,7 @@ export function PeriodCard(p: Props) {
             </div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-3xl font-bold tabular-nums">{formatMoney(p.income)}</span>
-              <button className="icon-btn" onClick={p.onEditIncome} aria-label="Изменить сумму дохода">
+              <button className="icon-btn" onClick={p.onEditIncome} disabled={p.disabled} aria-label="Изменить сумму дохода">
                 <Pencil className="h-4 w-4" />
               </button>
             </div>
@@ -76,7 +79,7 @@ export function PeriodCard(p: Props) {
             <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Ожидаемый доход</div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-3xl font-bold tabular-nums">{formatMoney(p.income)}</span>
-              <button className="icon-btn" onClick={p.onEditIncome} aria-label="Изменить ожидаемый доход">
+              <button className="icon-btn" onClick={p.onEditIncome} disabled={p.disabled} aria-label="Изменить ожидаемый доход">
                 <Pencil className="h-4 w-4" />
               </button>
             </div>

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  compareKeys, dueDateIso, latestDueKey, nextKey, parsePeriodId, periodId, prevKey,
+  canBeCurrent, compareKeys, dueDateIso, latestDueKey, nextKey, payDaysError, parsePeriodId, periodId, prevKey,
   resolveCurrentKey, summarize, upcomingKey,
 } from './periods';
 import { DEFAULT_SETTINGS } from './types';
-import { formatMoney, formatAmountInput, parseAmount } from './format';
+import { caretAfterDigits, digitsBefore, formatMoney, formatAmountInput, parseAmount } from './format';
 
 const s = DEFAULT_SETTINGS;
 
@@ -60,6 +60,29 @@ describe('current period', () => {
   });
 });
 
+describe('unusual payout days', () => {
+  // Legacy settings that break the avans < salary < next avans order must still resolve by date.
+  const odd = { avans: { income: 0, day: 10 }, salary: { income: 0, day: 25 } };
+  it('picks payouts by date', () => {
+    // avans(Dec) due 10.12, salary(Nov) due 25.12
+    expect(periodId(latestDueKey('2026-12-15', odd))).toBe('2026-12-avans');
+    expect(periodId(upcomingKey('2026-12-15', odd))).toBe('2026-11-salary');
+    expect(periodId(latestDueKey('2026-12-25', odd))).toBe('2026-11-salary');
+  });
+
+  it('validates payout days', () => {
+    expect(payDaysError(25, 10)).toBeNull();
+    expect(payDaysError(10, 25)).not.toBeNull();
+    expect(payDaysError(15, 15)).not.toBeNull();
+    expect(payDaysError(30, 10)).not.toBeNull();
+  });
+
+  it('only allows periods from the latest due payout onward to be made current', () => {
+    expect(canBeCurrent({ year: 2026, month: 11, kind: 'avans' }, '2026-12-09', s)).toBe(true);
+    expect(canBeCurrent({ year: 2026, month: 10, kind: 'salary' }, '2026-12-09', s)).toBe(false);
+  });
+});
+
 describe('summary', () => {
   it('splits paid / unpaid / free', () => {
     const r = summarize(244000, [
@@ -86,3 +109,15 @@ describe('format', () => {
     expect(formatAmountInput('0012000')).toBe('12 000');
   });
 });
+
+describe('amount caret helpers', () => {
+  it('maps the caret through re-formatting', () => {
+    // "244 000" with caret after "244 " → 3 digits on the left
+    expect(digitsBefore('244\u00A0000', 4)).toBe(3);
+    // typing a digit turns "24 400" into "244 000"-like groupings; caret stays after the same digit
+    expect(caretAfterDigits('1\u00A0244\u00A0000', 4)).toBe(5);
+    expect(caretAfterDigits('500', 0)).toBe(0);
+    expect(caretAfterDigits('500', 9)).toBe(3);
+  });
+});
+

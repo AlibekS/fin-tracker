@@ -1,12 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Plus } from 'lucide-react';
 import * as api from '../data/api';
 import { useHistory, usePeriod, useSettings, useTemplates, useToday } from '../data/hooks';
+import { getFirebase } from '../firebase';
 import { formatMoney } from '../lib/format';
 import { errorText, periodTitle } from '../lib/labels';
 import {
-  compareKeys, dueDateIso, nextKey, parsePeriodId, periodId, prevKey, resolveCurrentKey, summarize,
+  canBeCurrent, compareKeys, dueDateIso, nextKey, parsePeriodId, periodId, prevKey, resolveCurrentKey, summarize,
 } from '../lib/periods';
 import { templateExpenseId } from '../lib/sync';
 import type { Expense, Template } from '../lib/types';
@@ -26,7 +27,14 @@ type Dialog = { type: 'add' } | { type: 'edit'; e: Expense } | { type: 'income' 
 export function MainScreen({ user, onLogout }: { user: User; onLogout: () => void }) {
   const uid = user.uid;
   const toast = useToast();
-  const onError = useCallback((e: unknown) => toast({ message: errorText(e), tone: 'error', duration: 6000 }), [toast]);
+  const onError = useCallback(
+    (e: unknown) => {
+      // Listeners still running while signing out get permission-denied: not worth an error toast.
+      if (!getFirebase().auth.currentUser) return;
+      toast({ message: errorText(e), tone: 'error', duration: 6000 });
+    },
+    [toast],
+  );
   const run = useCallback((p: Promise<unknown>) => void p.catch(onError), [onError]);
 
   const { settings, loading: settingsLoading } = useSettings(uid, onError);
@@ -67,16 +75,25 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
 
   const expenses = ps.exists ? ps.expenses : preview;
   const received = ps.period?.received ?? false;
-  const income = ps.period?.income ?? settings[key.kind].income;
-  const dueDate = ps.period?.dueDate || dueDateIso(key, settings);
+  const expectedIncome = ps.period?.income ?? settings[key.kind].income;
+  // Older periods stored the received amount in `income`, hence the fallback chain.
+  const income = received ? ps.period?.receivedIncome ?? expectedIncome : expectedIncome;
+  // Until the money arrives the date follows the payout day from settings; on receipt it is frozen.
+  const dueDate = received && ps.period?.dueDate ? ps.period.dueDate : dueDateIso(key, settings);
   const summary = summarize(income, expenses);
   const unpaid = expenses.filter((e) => !e.paid);
   const paid = expenses.filter((e) => e.paid);
   const busy = settingsLoading || templatesLoading || ps.loading;
 
-  /** Make sure the viewed period exists in Firestore before writing into it. */
-  const ensure = () => {
+  /**
+   * Make sure the viewed period exists in Firestore before writing into it.
+   * Returns false while the period is still loading: we cannot know yet whether it exists,
+   * and creating it blindly would overwrite its expenses.
+   */
+  const ensure = (): boolean => {
+    if (busy) return false;
     if (!ps.exists) run(api.createPeriod(uid, key, settings, templates));
+    return true;
   };
 
   const view = (id: string | null) => {
@@ -87,11 +104,10 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
   // ---------- period actions ----------
 
   const receive = () => {
-    ensure();
-    const prevIncome = ps.period?.income ?? null;
+    if (!ensure()) return;
     const prevCurrent = settings.currentPeriodId;
     const becomesCurrent = compareKeys(key, currentKey) > 0;
-    run(api.setReceived(uid, pid, true, income));
+    run(api.setReceived(uid, key, settings, true, income));
     if (becomesCurrent) {
       run(api.setCurrentPeriod(uid, pid));
       setViewedId(null);
@@ -101,20 +117,21 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
       actionLabel: 'Отменить',
       duration: 10_000,
       onAction: () => {
-        run(api.setReceived(uid, pid, false, prevIncome));
+        run(api.setReceived(uid, key, settings, false, null));
         if (becomesCurrent) run(api.setCurrentPeriod(uid, prevCurrent));
       },
     });
   };
 
   const unreceive = () => {
-    const keepIncome = ps.period?.income ?? null;
-    run(api.setReceived(uid, pid, false, keepIncome));
+    if (busy) return;
+    const wasIncome = income;
+    run(api.setReceived(uid, key, settings, false, null));
     toast({
       message: 'Доход снова в статусе «ожидается»',
       actionLabel: 'Отменить',
       duration: 10_000,
-      onAction: () => run(api.setReceived(uid, pid, true, keepIncome ?? income)),
+      onAction: () => run(api.setReceived(uid, key, settings, true, wasIncome)),
     });
   };
 
@@ -135,7 +152,14 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
 
   // ---------- template actions ----------
 
-  const syncOpen = (next: Template[]) => run(api.syncOpenPeriods(uid, next));
+  // Template syncs run one after another, so quick ▲/▼ clicks can't finish out of order.
+  const syncQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueue = (job: () => Promise<unknown>) => {
+    const next = syncQueue.current.then(job);
+    syncQueue.current = next.catch(() => {});
+    return next;
+  };
+  const syncOpen = (next: Template[]) => run(enqueue(() => api.syncOpenPeriods(uid, next)));
 
   const templateActions = {
     onAdd: (v: Required<Pick<Template, 'name' | 'amount' | 'icon' | 'kind'>>) => {
@@ -168,12 +192,16 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
   };
 
   const syncTarget =
-    ps.exists && received
+    ps.exists && !busy
       ? {
           title: periodTitle(key),
           onSync: () => {
-            run(api.syncPeriodWithTemplates(uid, pid, templates, ps.expenses, ps.period?.removedTemplateIds ?? []));
-            toast({ message: 'Период обновлён из шаблонов' });
+            const removed = ps.period?.removedTemplateIds ?? [];
+            const exps = ps.expenses;
+            enqueue(() => api.syncPeriodWithTemplates(uid, pid, templates, exps, removed)).then(
+              () => toast({ message: 'Период обновлён из шаблонов' }),
+              onError,
+            );
           },
         }
       : null;
@@ -206,10 +234,14 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
                 onPrev={() => view(periodId(prevKey(key)))}
                 onNext={() => view(periodId(nextKey(key)))}
                 onGoCurrent={() => view(null)}
-                onMakeCurrent={() => {
-                  run(api.setCurrentPeriod(uid, pid));
-                  setViewedId(null);
-                }}
+                onMakeCurrent={
+                  canBeCurrent(key, today, settings)
+                    ? () => {
+                        run(api.setCurrentPeriod(uid, pid));
+                        setViewedId(null);
+                      }
+                    : undefined
+                }
                 onReceive={receive}
                 onUnreceive={unreceive}
                 onEditIncome={() => setDialog({ type: 'income' })}
@@ -225,7 +257,7 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
                 <UnpaidList
                   items={unpaid}
                   received={received}
-                  allPaid={received && expenses.length > 0 && unpaid.length === 0}
+                  allPaid={expenses.length > 0 && unpaid.length === 0}
                   isCurrent={isCurrent}
                   nextTitle={periodTitle(nextKey(key))}
                   onPay={(e) => setPaid(e, true)}
@@ -277,7 +309,7 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
           note={`Добавится только в период «${periodTitle(key)}».`}
           onClose={() => setDialog(null)}
           onSubmit={(v) => {
-            ensure();
+            if (!ensure()) return;
             run(api.addOneOffExpense(uid, pid, { name: v.name, amount: v.amount, icon: v.icon }));
             setDialog(null);
           }}
@@ -293,12 +325,12 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
           onClose={() => setDialog(null)}
           onDelete={() => {
             if (!window.confirm(`Убрать «${dialog.e.name}» из этого периода?`)) return;
-            ensure();
+            if (!ensure()) return;
             run(api.removeExpense(uid, pid, dialog.e));
             setDialog(null);
           }}
           onSubmit={(v) => {
-            ensure();
+            if (!ensure()) return;
             run(api.updateExpense(uid, pid, dialog.e, { name: v.name, amount: v.amount, icon: v.icon }));
             setDialog(null);
           }}
@@ -321,8 +353,8 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
           }
           onClose={() => setDialog(null)}
           onSubmit={({ amount }) => {
-            ensure();
-            run(api.setPeriodIncome(uid, pid, amount));
+            if (!ensure()) return;
+            run(received ? api.setReceivedIncome(uid, pid, amount) : api.setPeriodIncome(uid, pid, amount));
             setDialog(null);
           }}
         />

@@ -62,18 +62,60 @@ export function compareKeys(a: PeriodKey, b: PeriodKey): number {
   return ai - bi;
 }
 
-/** Latest payout whose due date is today or earlier (the money we are living on now). */
-export function latestDueKey(todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): PeriodKey {
+/** Payouts around today's month (enough to cover any combination of payout days). */
+function keysAround(todayIso: string): PeriodKey[] {
   const [y, m] = todayIso.split('-').map(Number);
-  let k: PeriodKey = { ...addMonths(y, m, -2), kind: 'avans' };
-  while (dueDateIso(nextKey(k), s) <= todayIso) k = nextKey(k);
-  return k;
+  const keys: PeriodKey[] = [];
+  let k: PeriodKey = { ...addMonths(y, m, -3), kind: 'avans' };
+  for (let i = 0; i < 10; i++, k = nextKey(k)) keys.push(k);
+  return keys;
+}
+
+/**
+ * Latest payout whose due date is today or earlier (the money we are living on now).
+ * Picks by date, not by walking the chain, so it stays correct for any pair of payout days.
+ */
+export function latestDueKey(todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): PeriodKey {
+  let best: PeriodKey | null = null;
+  let bestDue = '';
+  for (const k of keysAround(todayIso)) {
+    const due = dueDateIso(k, s);
+    if (due <= todayIso && (due > bestDue || (due === bestDue && best && compareKeys(k, best) > 0))) {
+      best = k;
+      bestDue = due;
+    }
+  }
+  return best!;
 }
 
 /** First payout whose due date is today or later. */
 export function upcomingKey(todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): PeriodKey {
-  const k = latestDueKey(todayIso, s);
-  return dueDateIso(k, s) === todayIso ? k : nextKey(k);
+  let best: PeriodKey | null = null;
+  let bestDue = '';
+  for (const k of keysAround(todayIso)) {
+    const due = dueDateIso(k, s);
+    if (due >= todayIso && (!best || due < bestDue || (due === bestDue && compareKeys(k, best) < 0))) {
+      best = k;
+      bestDue = due;
+    }
+  }
+  return best!;
+}
+
+/**
+ * Payout days must keep the timeline in order: salary for month M (paid in M+1) has to come before
+ * the avans of M+1. Days above 28 would collapse in February, so they are not allowed.
+ */
+export function payDaysError(avansDay: number, salaryDay: number): string | null {
+  const ok = (d: number) => Number.isInteger(d) && d >= 1 && d <= 28;
+  if (!ok(avansDay) || !ok(salaryDay)) return 'Число должно быть от 1 до 28.';
+  if (salaryDay >= avansDay) return 'Зарплата должна приходить раньше аванса: например, зарплата до 10-го, аванс до 25-го.';
+  return null;
+}
+
+/** Can the user pick this period as current? Older periods than the latest due payout are overridden by date. */
+export function canBeCurrent(k: PeriodKey, todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): boolean {
+  return compareKeys(k, latestDueKey(todayIso, s)) >= 0;
 }
 
 /**

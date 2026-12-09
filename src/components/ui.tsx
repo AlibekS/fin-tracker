@@ -1,6 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { formatAmountInput } from '../lib/format';
+import { caretAfterDigits, digitsBefore, formatAmountInput } from '../lib/format';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -41,9 +41,45 @@ export function AmountInput({
   autoFocus?: boolean;
   id?: string;
 }) {
+  const ref = useRef<HTMLInputElement>(null);
+  /** Digits that should stay left of the caret after the next re-format. */
+  const pendingCaret = useRef<number | null>(null);
+
+  // Re-formatting inserts/removes spaces; put the caret back next to the same digit.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || pendingCaret.current === null || document.activeElement !== el) return;
+    const pos = caretAfterDigits(el.value, pendingCaret.current);
+    pendingCaret.current = null;
+    el.setSelectionRange(pos, pos);
+  });
+
+  const apply = (raw: string, caret: number) => {
+    const digits = raw.replace(/\D/g, '');
+    const strippedZeros = digits.length - digits.replace(/^0+(?=\d)/, '').length;
+    pendingCaret.current = Math.max(0, digitsBefore(raw, caret) - strippedZeros);
+    onChange(formatAmountInput(raw));
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? 0;
+    if (start !== el.selectionEnd) return;
+    const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c);
+    // Backspace right after a group space (or Delete right before one) removes the neighbouring digit.
+    if (e.key === 'Backspace' && start > 1 && isSpace(value[start - 1])) {
+      e.preventDefault();
+      apply(value.slice(0, start - 2) + value.slice(start - 1), start - 2);
+    } else if (e.key === 'Delete' && isSpace(value[start])) {
+      e.preventDefault();
+      apply(value.slice(0, start + 1) + value.slice(start + 2), start);
+    }
+  };
+
   return (
     <div className="relative">
       <input
+        ref={ref}
         id={id}
         className="input pr-9 text-lg font-semibold tabular-nums"
         inputMode="numeric"
@@ -51,7 +87,8 @@ export function AmountInput({
         placeholder="0"
         value={value}
         autoFocus={autoFocus}
-        onChange={(e) => onChange(formatAmountInput(e.target.value))}
+        onKeyDown={onKeyDown}
+        onChange={(e) => apply(e.target.value, e.target.selectionStart ?? e.target.value.length)}
       />
       <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500">₸</span>
     </div>

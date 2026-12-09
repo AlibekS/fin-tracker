@@ -32,6 +32,7 @@ export function toPeriod(s: Snap): Period {
     month: num(d.month),
     dueDate: str(d.dueDate),
     income: typeof d.income === 'number' ? d.income : null,
+    receivedIncome: typeof d.receivedIncome === 'number' ? d.receivedIncome : null,
     received: d.received === true,
     receivedAt: d.receivedAt ?? null,
     removedTemplateIds: Array.isArray(d.removedTemplateIds) ? d.removedTemplateIds : [],

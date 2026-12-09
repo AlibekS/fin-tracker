@@ -1,7 +1,7 @@
 import { Archive, ChevronRight } from 'lucide-react';
 import { formatIsoDate, formatMoney } from '../lib/format';
 import { periodTitle } from '../lib/labels';
-import { parsePeriodId } from '../lib/periods';
+import { compareKeys, dueDateIso, parsePeriodId } from '../lib/periods';
 import type { Period, Settings } from '../lib/types';
 import { EmptyState, Spinner } from './ui';
 
@@ -28,12 +28,16 @@ export function HistoryTab({ periods, loading, settings, currentId, onOpen }: Pr
       </div>
     );
   }
+  const sorted = periods
+    .map((p) => ({ p, key: parsePeriodId(p.id) }))
+    .filter((x): x is { p: Period; key: NonNullable<typeof x.key> } => x.key !== null)
+    .sort((a, b) => compareKeys(b.key, a.key));
   return (
     <ul className="card divide-y divide-slate-800">
-      {periods.map((p) => {
-        const key = parsePeriodId(p.id);
-        if (!key) return null;
-        const income = p.income ?? settings[p.kind].income;
+      {sorted.map(({ p, key }) => {
+        const expected = p.income ?? settings[key.kind].income;
+        const income = p.received ? p.receivedIncome ?? expected : expected;
+        const due = p.received && p.dueDate ? p.dueDate : dueDateIso(key, settings);
         return (
           <li key={p.id}>
             <button className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-800/40" onClick={() => onOpen(p.id)}>
@@ -45,7 +49,7 @@ export function HistoryTab({ periods, loading, settings, currentId, onOpen }: Pr
                   )}
                 </span>
                 <span className="block text-xs text-slate-500">
-                  до {formatIsoDate(p.dueDate)} · {p.received ? 'получен' : 'ожидается'} · {formatMoney(income)}
+                  до {formatIsoDate(due)} · {p.received ? 'получен' : 'ожидается'} · {formatMoney(income)}
                 </span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-slate-600" />

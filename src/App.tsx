@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { clearIndexedDbPersistence, terminate } from 'firebase/firestore';
 import { ensureProfile } from './data/api';
@@ -20,6 +21,7 @@ export default function App() {
 
 function AuthGate() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [signingOut, setSigningOut] = useState(false);
   const toast = useToast();
 
   useEffect(
@@ -33,6 +35,8 @@ function AuthGate() {
 
   const logout = useCallback(async () => {
     const { auth, db } = getFirebase();
+    // Unmount the data screen first so its live listeners stop before the user is gone.
+    flushSync(() => setSigningOut(true));
     await signOut(auth);
     // Drop the offline cache so the next account on this device never sees this one's data.
     try {
@@ -44,7 +48,7 @@ function AuthGate() {
     window.location.reload();
   }, []);
 
-  if (user === undefined) {
+  if (user === undefined || signingOut) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Spinner className="h-8 w-8" />

@@ -34,13 +34,19 @@ export function LoginScreen() {
     } catch (e) {
       const code = (e as { code?: string })?.code ?? '';
       if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-        await signInWithRedirect(auth, googleProvider).catch((err) => setError(authErrorText(err?.code ?? '')));
+        // Fallback only: on GitHub Pages the redirect flow can be blocked by Safari's tracking prevention,
+        // so the popup stays the main path. Keep the spinner while the page navigates away.
+        try {
+          await signInWithRedirect(auth, googleProvider);
+        } catch (err) {
+          setError(authErrorText((err as { code?: string })?.code ?? ''));
+          setPending(false);
+        }
         return;
       }
       if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') setError(authErrorText(code));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   };
 
   return (

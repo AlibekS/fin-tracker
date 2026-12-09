@@ -40,8 +40,10 @@ export interface Period {
   month: number;
   /** YYYY-MM-DD */
   dueDate: string;
-  /** Actual/overridden income. null → use the expected income from settings. */
+  /** Expected income overridden for this period. null → use the expected income from settings. */
   income: number | null;
+  /** Income actually received (frozen when the user marks it). null while not received. */
+  receivedIncome: number | null;
   received: boolean;
   receivedAt: Timestamp | null;
   /** Templates the user removed from this particular period. */

@@ -49,7 +49,7 @@ export function UnpaidList({ items, received, allPaid, isCurrent, nextTitle, onP
       <div className="card flex flex-col items-center px-6 py-8 text-center">
         <PartyPopper className="mb-3 h-8 w-8 text-emerald-400" />
         <p className="font-medium">Все обязательные расходы оплачены</p>
-        {isCurrent && (
+        {isCurrent && received && (
           <button className="btn-secondary mt-4" onClick={onGoNext}>
             Перейти к периоду «{nextTitle}»
             <ArrowRight className="h-4 w-4" />

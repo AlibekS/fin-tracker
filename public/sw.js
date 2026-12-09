@@ -1,10 +1,21 @@
-// Minimal service worker: makes the app installable and lets the shell open offline.
+// Service worker: makes the app installable and lets it open offline.
 // Data itself is cached by Firestore (IndexedDB), not here.
-const CACHE = 'fin-tracker-v1';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = 'fin-tracker-v2';
+const INDEX = './index.html';
+const STATIC = ['./manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+
+/** Fetch the current index.html and everything it references, so the very first install works offline. */
+async function cacheShell(cache) {
+  const res = await fetch('./', { cache: 'no-store' });
+  if (!res.ok) throw new Error('index.html: ' + res.status);
+  const html = await res.clone().text();
+  const assets = [...html.matchAll(/(?:src|href)="(\.?\/?assets\/[^"]+)"/g)].map((m) => m[1]);
+  await cache.put(INDEX, res);
+  await cache.addAll([...STATIC, ...assets]);
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cacheShell).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -16,6 +27,8 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+const offline = () => new Response('', { status: 503, statusText: 'Offline' });
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -23,10 +36,27 @@ self.addEventListener('fetch', (event) => {
   // Never touch Firebase / Google requests.
   if (url.origin !== self.location.origin) return;
 
+  // Pages: network-first, always stored under one key (query strings ignored),
+  // so the offline copy is the latest index.html with the latest asset hashes.
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(INDEX, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(INDEX, { ignoreVary: true }).then((hit) => hit || offline())),
+    );
+    return;
+  }
+
   // Hashed build assets never change: cache-first.
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
-      caches.match(request).then(
+      caches.match(request, { ignoreVary: true }).then(
         (hit) =>
           hit ||
           fetch(request).then((res) => {
@@ -41,7 +71,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Everything else (HTML, manifest): network-first so updates arrive immediately.
+  // Other files (manifest, icons): network-first with cache fallback.
   event.respondWith(
     fetch(request)
       .then((res) => {
@@ -51,8 +81,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() =>
-        caches.match(request).then((hit) => hit || (request.mode === 'navigate' ? caches.match('./index.html') : undefined)),
-      ),
+      .catch(() => caches.match(request, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || offline())),
   );
 });
