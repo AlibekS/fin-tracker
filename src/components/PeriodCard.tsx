@@ -1,0 +1,116 @@
+import { Check, ChevronLeft, ChevronRight, Pencil, RotateCcw } from 'lucide-react';
+import { formatDate, formatIsoDate, formatMoney } from '../lib/format';
+import type { Summary } from '../lib/periods';
+
+interface Props {
+  title: string;
+  dueDate: string;
+  income: number;
+  received: boolean;
+  receivedAt: Date | null;
+  isCurrent: boolean;
+  disabled: boolean;
+  summary: Summary;
+  onPrev: () => void;
+  onNext: () => void;
+  onGoCurrent: () => void;
+  onMakeCurrent: () => void;
+  onReceive: () => void;
+  onUnreceive: () => void;
+  onEditIncome: () => void;
+}
+
+export function PeriodCard(p: Props) {
+  const planned = p.summary.paid + p.summary.unpaid;
+  const progress = planned > 0 ? Math.min(100, (p.summary.paid / planned) * 100) : 0;
+
+  return (
+    <section className="card overflow-hidden">
+      <div className="flex items-center gap-1 border-b border-slate-800 px-2 py-2">
+        <button className="icon-btn" onClick={p.onPrev} aria-label="Предыдущий период">
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <div className="min-w-0 flex-1 text-center">
+          <div className="truncate text-sm font-semibold">{p.title}</div>
+          {p.isCurrent ? (
+            <div className="text-[11px] font-medium uppercase tracking-wide text-emerald-400">Текущий период</div>
+          ) : (
+            <div className="flex justify-center gap-3 text-[11px] font-medium">
+              <button className="text-sky-400 hover:underline" onClick={p.onGoCurrent}>
+                К текущему
+              </button>
+              <button className="text-slate-400 hover:underline" onClick={p.onMakeCurrent}>
+                Сделать текущим
+              </button>
+            </div>
+          )}
+        </div>
+        <button className="icon-btn" onClick={p.onNext} aria-label="Следующий период">
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="p-4">
+        {p.received ? (
+          <>
+            <div className="text-xs font-medium uppercase tracking-wide text-emerald-400">
+              Доход получен{p.receivedAt ? ` ${formatDate(p.receivedAt)}` : ''}
+            </div>
+            <div className="mt-1 flex items-center gap-2">
+              <span className="text-3xl font-bold tabular-nums">{formatMoney(p.income)}</span>
+              <button className="icon-btn" onClick={p.onEditIncome} aria-label="Изменить сумму дохода">
+                <Pencil className="h-4 w-4" />
+              </button>
+            </div>
+            <button
+              className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-300"
+              onClick={p.onUnreceive}
+              disabled={p.disabled}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Отменить получение
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Ожидаемый доход</div>
+            <div className="mt-1 flex items-center gap-2">
+              <span className="text-3xl font-bold tabular-nums">{formatMoney(p.income)}</span>
+              <button className="icon-btn" onClick={p.onEditIncome} aria-label="Изменить ожидаемый доход">
+                <Pencil className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="text-sm text-slate-400">до {formatIsoDate(p.dueDate)}</div>
+            <button className="btn-primary mt-4 w-full py-3 text-base" onClick={p.onReceive} disabled={p.disabled}>
+              <Check className="h-5 w-5" />
+              Доход получен
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-px border-t border-slate-800 bg-slate-800">
+        <Tile label="Доход" value={p.summary.income} className="text-slate-100" />
+        <Tile label="Оплачено" value={p.summary.paid} className="text-emerald-400" />
+        <Tile label="Осталось оплатить" value={p.summary.unpaid} className="text-amber-400" />
+        <Tile
+          label="Свободно"
+          value={p.summary.free}
+          className={p.summary.free < 0 ? 'text-rose-400' : 'text-sky-400'}
+        />
+      </div>
+      <div className="h-1 bg-slate-800" aria-hidden>
+        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${progress}%` }} />
+      </div>
+    </section>
+  );
+}
+
+function Tile({ label, value, className }: { label: string; value: number; className: string }) {
+  return (
+    <div className="bg-slate-900 px-4 py-3">
+      <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
+      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${className}`}>{formatMoney(value)}</div>
+    </div>
+  );
+}

@@ -1,0 +1,29 @@
+# Dependencies & build
+node_modules
+dist
+*.local
+*.tsbuildinfo
+
+# Environment / secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Personal data exports
+exports/
+*.export.json
+*-export.json
+*.csv
+
+# Firebase local state
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# Logs & editors
+*.log
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json

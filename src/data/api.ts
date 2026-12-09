@@ -1,0 +1,198 @@
+import type { User } from 'firebase/auth';
+import {
+  addDoc, arrayUnion, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc,
+  updateDoc, where, writeBatch,
+} from 'firebase/firestore';
+import { getFirebase } from '../firebase';
+import { dueDateIso, type PeriodKey, periodId, parsePeriodId } from '../lib/periods';
+import { planTemplateSync, templateExpenseId } from '../lib/sync';
+import { toIsoDate } from '../lib/format';
+import { DEFAULT_SETTINGS, type Expense, type PayKind, type PaySettings, type Settings, type Template } from '../lib/types';
+import { toExpense, toPeriod } from './convert';
+import {
+  expenseRef, expensesCol, periodRef, periodsCol, settingsRef, templateRef, templatesCol, userRef,
+} from './refs';
+
+const db = () => getFirebase().db;
+
+// ---------- profile ----------
+
+/** Creates users/{uid} (+ default settings) on first sign-in, refreshes name/avatar afterwards. */
+export async function ensureProfile(user: User): Promise<void> {
+  const ref = userRef(user.uid);
+  const profile = {
+    name: user.displayName ?? '',
+    email: user.email ?? '',
+    photoURL: user.photoURL ?? null,
+    lastLoginAt: serverTimestamp(),
+  };
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    await setDoc(ref, profile, { merge: true });
+    return;
+  }
+  const batch = writeBatch(db());
+  batch.set(ref, { ...profile, createdAt: serverTimestamp() });
+  batch.set(settingsRef(user.uid), DEFAULT_SETTINGS, { merge: true });
+  await batch.commit();
+}
+
+// ---------- settings ----------
+
+export function savePaySettings(uid: string, kind: PayKind, value: PaySettings) {
+  return setDoc(settingsRef(uid), { [kind]: value }, { merge: true });
+}
+
+export function setCurrentPeriod(uid: string, pid: string | null) {
+  return setDoc(settingsRef(uid), { currentPeriodId: pid }, { merge: true });
+}
+
+// ---------- templates ----------
+
+export type TemplateInput = Pick<Template, 'name' | 'amount' | 'icon' | 'kind'>;
+
+/** Firestore ids are generated client-side, so the new template is known before the write is acknowledged. */
+export const newTemplateId = (uid: string) => doc(templatesCol(uid)).id;
+
+export async function addTemplate(uid: string, id: string, input: TemplateInput, order: number) {
+  await setDoc(templateRef(uid, id), { ...input, order, createdAt: serverTimestamp() });
+}
+
+export async function updateTemplate(uid: string, id: string, patch: Partial<TemplateInput & { order: number }>) {
+  await updateDoc(templateRef(uid, id), patch);
+}
+
+export async function deleteTemplate(uid: string, id: string) {
+  await deleteDoc(templateRef(uid, id));
+}
+
+/** Persist a new order for the templates of one payout (index → order). */
+export async function reorderTemplates(uid: string, ordered: Template[]) {
+  const batch = writeBatch(db());
+  ordered.forEach((t, i) => {
+    if (t.order !== i) batch.update(templateRef(uid, t.id), { order: i });
+  });
+  await batch.commit();
+}
+
+// ---------- periods ----------
+
+/**
+ * Materialise a period (period doc + expenses copied from its payout's templates).
+ * Called before the first write into a period the user has only been previewing.
+ */
+export function createPeriod(uid: string, key: PeriodKey, settings: Settings, templates: Template[]) {
+  const pid = periodId(key);
+  const batch = writeBatch(db());
+  batch.set(
+    periodRef(uid, pid),
+    { kind: key.kind, year: key.year, month: key.month, dueDate: dueDateIso(key, settings), createdAt: serverTimestamp() },
+    { merge: true },
+  );
+  for (const t of templates.filter((t) => t.kind === key.kind)) {
+    batch.set(expenseRef(uid, pid, templateExpenseId(t.id)), templateToExpense(t));
+  }
+  return batch.commit();
+}
+
+function templateToExpense(t: Template) {
+  return {
+    name: t.name,
+    amount: t.amount,
+    icon: t.icon,
+    templateId: t.id,
+    custom: false,
+    order: t.order,
+    paid: false,
+    paidAt: null,
+    createdAt: serverTimestamp(),
+  };
+}
+
+export function setReceived(uid: string, pid: string, received: boolean, income: number | null) {
+  return setDoc(
+    periodRef(uid, pid),
+    { received, receivedAt: received ? serverTimestamp() : null, income },
+    { merge: true },
+  );
+}
+
+export function setPeriodIncome(uid: string, pid: string, income: number | null) {
+  return setDoc(periodRef(uid, pid), { income }, { merge: true });
+}
+
+// ---------- expenses ----------
+
+export type ExpenseInput = Pick<Expense, 'name' | 'amount' | 'icon'>;
+
+export function addOneOffExpense(uid: string, pid: string, input: ExpenseInput) {
+  return addDoc(expensesCol(uid, pid), {
+    ...input,
+    templateId: null,
+    custom: false,
+    order: Date.now(),
+    paid: false,
+    paidAt: null,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function updateExpense(uid: string, pid: string, e: Expense, patch: Partial<ExpenseInput>) {
+  return updateDoc(expenseRef(uid, pid, e.id), { ...patch, ...(e.templateId ? { custom: true } : {}) });
+}
+
+export function setExpensePaid(uid: string, pid: string, id: string, paid: boolean) {
+  return updateDoc(expenseRef(uid, pid, id), { paid, paidAt: paid ? serverTimestamp() : null });
+}
+
+/** Remove an expense from this period only (templates stay untouched). */
+export function removeExpense(uid: string, pid: string, e: Expense) {
+  const batch = writeBatch(db());
+  batch.delete(expenseRef(uid, pid, e.id));
+  if (e.templateId) batch.set(periodRef(uid, pid), { removedTemplateIds: arrayUnion(e.templateId) }, { merge: true });
+  return batch.commit();
+}
+
+// ---------- template → period sync ----------
+
+/** Apply template changes to one period. */
+export async function syncPeriodWithTemplates(
+  uid: string,
+  pid: string,
+  templates: Template[],
+  expenses: Expense[],
+  removedTemplateIds: string[],
+) {
+  const key = parsePeriodId(pid);
+  if (!key) return;
+  const plan = planTemplateSync(
+    templates.filter((t) => t.kind === key.kind),
+    expenses,
+    removedTemplateIds,
+  );
+  if (!plan.create.length && !plan.update.length && !plan.remove.length) return;
+  const batch = writeBatch(db());
+  for (const t of plan.create) batch.set(expenseRef(uid, pid, templateExpenseId(t.id)), templateToExpense(t));
+  for (const u of plan.update) batch.update(expenseRef(uid, pid, u.id), u.patch);
+  for (const id of plan.remove) batch.delete(expenseRef(uid, pid, id));
+  await batch.commit();
+}
+
+/**
+ * After templates change, update every recent period whose income has not been received yet,
+ * so planned lists follow the templates until the money actually arrives.
+ */
+export async function syncOpenPeriods(uid: string, templates: Template[]) {
+  const since = new Date();
+  since.setDate(since.getDate() - 45);
+  const snap = await getDocs(query(periodsCol(uid), where('dueDate', '>=', toIsoDate(since))));
+  const open = snap.docs.map(toPeriod).filter((p) => !p.received);
+  await Promise.all(
+    open.map(async (p) => {
+      const exps = await getDocs(expensesCol(uid, p.id));
+      await syncPeriodWithTemplates(uid, p.id, templates, exps.docs.map(toExpense), p.removedTemplateIds);
+    }),
+  );
+}
+
+export const historyQuery = (uid: string) => query(periodsCol(uid), orderBy('dueDate', 'desc'));
