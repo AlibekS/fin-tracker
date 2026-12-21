@@ -72,20 +72,9 @@ users/{uid}/transactions/{id}            операции кошелька: су
 4. **Authentication → Settings → Authorized domains → Add domain**: `alibeks.github.io`
    (для локальной разработки `localhost` там уже есть).
 5. **Firestore Database → Create database → Production mode** (не тестовый режим).
-6. **Firestore Database → Rules** — вставьте содержимое [`firestore.rules`](firestore.rules) и нажмите **Publish**:
-
-   ```
-   rules_version = '2';
-   service cloud.firestore {
-     match /databases/{database}/documents {
-       match /users/{uid}/{document=**} {
-         allow read, write: if request.auth != null && request.auth.uid == uid;
-       }
-     }
-   }
-   ```
-
-   Или из терминала: `npx firebase-tools deploy --only firestore:rules --project <project-id>`.
+6. **Firestore Database → Rules** — вставьте **всё** содержимое [`firestore.rules`](firestore.rules) и нажмите
+   **Publish**. Или из терминала: `npx firebase-tools deploy --only firestore:rules --project <project-id>`.
+   Правила нужно опубликовать заново после каждого их изменения в репозитории: сайт обновляется сам, правила — нет.
 
 ### 2. GitHub
 
@@ -115,6 +104,12 @@ npm run test:rules
 
 Тесты в [`tests/rules.test.ts`](tests/rules.test.ts) проверяют: без входа ничего не читается и не пишется; другой
 пользователь не может читать или менять чужие данные; всё вне `users/{uid}` закрыто.
+
+Правила также проверяют сами данные: суммы — целые, больше нуля и не длиннее 12 цифр; день выплаты — от 1 до 28,
+зарплата раньше аванса; даты, периоды, типы и названия — в ожидаемом виде; лишние поля и неизвестные документы
+записать нельзя. Создаваемый документ проверяется целиком, изменение — только по изменённым полям, поэтому данные
+от прошлых версий приложения (например, день выплаты 30) продолжают обновляться. Тесты проверяют каждую запись,
+которую делает приложение, отказ для неверных данных и обновление старых документов.
 
 Вручную на живом сайте:
 
