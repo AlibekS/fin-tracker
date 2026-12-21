@@ -1,10 +1,222 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------- who ----------
+
     // Each user reads and writes only their own subtree: users/{uid} and everything below it.
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
     }
-    // Everything else is closed (Firestore denies by default).
+
+    // ---------- what ----------
+    //
+    // A create is checked as a whole. An update is checked only on the fields it changes, so documents
+    // written by earlier app versions (e.g. a payout day of 30) can still be updated field by field.
+    // Unknown fields cannot be added either way.
+
+    function created() {
+      return request.resource.data.keys().toSet();
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Whole tenge, up to 12 digits (the app caps input at 999 999 999 999).
+    function isAmount(v) {
+      return v is int && v > 0 && v <= 999999999999;
+    }
+    // Income may be zero.
+    function isMoney(v) {
+      return v is int && v >= 0 && v <= 999999999999;
+    }
+    function isName(v, max) {
+      return v is string && v.size() <= max && v.matches('.*\\S.*');
+    }
+    function isText(v, max) {
+      return v is string && v.size() <= max;
+    }
+    function isIcon(v) {
+      return v is string && v.size() > 0 && v.size() <= 40;
+    }
+    function isId(v) {
+      return v is string && v.size() > 0 && v.size() <= 128;
+    }
+    function isDate(v) {
+      return v is string && v.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
+    }
+    function isPeriodId(v) {
+      return v is string && v.matches('[0-9]{4}-(0[1-9]|1[0-2])-(avans|salary)');
+    }
+    function isTimeOrNull(v) {
+      return v == null || v is timestamp;
+    }
+
+    // ---------- profile: users/{uid} ----------
+
+    function validProfile(k) {
+      let d = request.resource.data;
+      return k.hasOnly(['name', 'email', 'photoURL', 'lastLoginAt', 'createdAt'])
+        && (!('name' in k) || isText(d.name, 200))
+        && (!('email' in k) || isText(d.email, 320))
+        && (!('photoURL' in k) || d.photoURL == null || isText(d.photoURL, 2048))
+        && (!('lastLoginAt' in k) || d.lastLoginAt is timestamp)
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- settings: users/{uid}/settings/main ----------
+
+    function dayChanged(kind) {
+      return resource == null || !(kind in resource.data) || resource.data[kind].get('day', 0) != request.resource.data[kind].day;
+    }
+    // A payout: { income, day }. A day the user sets now is 1–28 (February); an old one up to 31 is kept.
+    function validPay(p, newDay) {
+      return p is map && p.keys().hasAll(['income', 'day']) && p.keys().hasOnly(['income', 'day'])
+        && isMoney(p.income)
+        && p.day is int && p.day >= 1 && p.day <= (newDay ? 28 : 31);
+    }
+    function validSettings(k) {
+      let d = request.resource.data;
+      let avansDayChanged = 'avans' in k && dayChanged('avans');
+      let salaryDayChanged = 'salary' in k && dayChanged('salary');
+      return k.hasOnly(['avans', 'salary', 'currentPeriodId', 'categoriesSeeded'])
+        && (!('avans' in k) || validPay(d.avans, avansDayChanged))
+        && (!('salary' in k) || validPay(d.salary, salaryDayChanged))
+        // Salary for month M (paid in M+1) comes before the avans of M+1: salary day < avans day.
+        && (!(avansDayChanged || salaryDayChanged) || !('avans' in d) || !('salary' in d) || d.salary.day < d.avans.day)
+        && (!('currentPeriodId' in k) || d.currentPeriodId == null || isPeriodId(d.currentPeriodId))
+        && (!('categoriesSeeded' in k) || d.categoriesSeeded is bool);
+    }
+
+    // ---------- templates: users/{uid}/templates/{id} ----------
+
+    function validTemplate(k) {
+      let d = request.resource.data;
+      return k.hasOnly(['name', 'amount', 'icon', 'kind', 'order', 'createdAt'])
+        && (!('name' in k) || isName(d.name, 60))
+        && (!('amount' in k) || isAmount(d.amount))
+        && (!('icon' in k) || isIcon(d.icon))
+        && (!('kind' in k) || d.kind in ['avans', 'salary'])
+        && (!('order' in k) || d.order is number)
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- periods: users/{uid}/periods/{YYYY-MM-avans|salary} ----------
+
+    // Written field by field (merge), so no field is required; the ones present must match the id.
+    function validPeriod(pid, k) {
+      let d = request.resource.data;
+      let parts = pid.split('-');
+      return isPeriodId(pid)
+        && k.hasOnly(['kind', 'year', 'month', 'dueDate', 'income', 'receivedIncome', 'received', 'receivedAt', 'removedTemplateIds', 'createdAt'])
+        && (!('kind' in k) || d.kind == parts[2])
+        && (!('year' in k) || d.year == int(parts[0]))
+        && (!('month' in k) || d.month == int(parts[1]))
+        && (!('dueDate' in k) || isDate(d.dueDate))
+        && (!('income' in k) || d.income == null || isMoney(d.income))
+        && (!('receivedIncome' in k) || d.receivedIncome == null || isMoney(d.receivedIncome))
+        && (!('received' in k) || d.received is bool)
+        && (!('receivedAt' in k) || isTimeOrNull(d.receivedAt))
+        && (!('removedTemplateIds' in k) || (d.removedTemplateIds is list && d.removedTemplateIds.size() <= 500))
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- period expenses: users/{uid}/periods/{pid}/expenses/{id} ----------
+
+    function validExpense(k) {
+      let d = request.resource.data;
+      return k.hasOnly(['name', 'amount', 'icon', 'templateId', 'custom', 'order', 'paid', 'paidAt', 'createdAt'])
+        && (!('name' in k) || isName(d.name, 60))
+        && (!('amount' in k) || isAmount(d.amount))
+        && (!('icon' in k) || isIcon(d.icon))
+        && (!('templateId' in k) || d.templateId == null || isId(d.templateId))
+        && (!('custom' in k) || d.custom is bool)
+        && (!('order' in k) || d.order is number)
+        && (!('paid' in k) || d.paid is bool)
+        && (!('paidAt' in k) || isTimeOrNull(d.paidAt))
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- wallet categories: users/{uid}/categories/{id} ----------
+
+    function validCategory(k) {
+      let d = request.resource.data;
+      return k.hasOnly(['name', 'icon', 'color', 'type', 'order', 'archived', 'createdAt'])
+        && (!('name' in k) || isName(d.name, 30))
+        && (!('icon' in k) || isIcon(d.icon))
+        && (!('color' in k) || (d.color is int && d.color >= 0 && d.color <= 7))
+        && (!('type' in k) || d.type in ['expense', 'income'])
+        && (!('order' in k) || d.order is number)
+        && (!('archived' in k) || d.archived is bool)
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- wallet operations: users/{uid}/transactions/{id} ----------
+
+    function validTransaction(k) {
+      let d = request.resource.data;
+      return k.hasOnly(['type', 'amount', 'categoryId', 'note', 'date', 'periodId', 'createdAt'])
+        && (!('type' in k) || d.type in ['expense', 'income'])
+        && (!('amount' in k) || isAmount(d.amount))
+        && (!('categoryId' in k) || isId(d.categoryId))
+        && (!('note' in k) || isText(d.note, 80))
+        && (!('date' in k) || isDate(d.date))
+        && (!('periodId' in k) || isPeriodId(d.periodId))
+        // Server time for a new operation; the original time when a deleted one is restored.
+        && (!('createdAt' in k) || d.createdAt is timestamp);
+    }
+
+    // ---------- paths ----------
+
+    // Reading: anything of one's own.
+    match /users/{uid}/{document=**} {
+      allow read: if isOwner(uid);
+    }
+
+    // Writing: only the documents the app has, each with its own shape. Anything else is closed.
+    match /users/{uid} {
+      allow delete: if isOwner(uid);
+      allow create: if isOwner(uid) && validProfile(created());
+      allow update: if isOwner(uid) && validProfile(changed());
+
+      match /settings/{doc} {
+        allow delete: if isOwner(uid) && doc == 'main';
+        allow create: if isOwner(uid) && doc == 'main' && validSettings(created());
+        allow update: if isOwner(uid) && doc == 'main' && validSettings(changed());
+      }
+
+      match /templates/{id} {
+        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validTemplate(created()) && created().hasAll(['name', 'amount', 'icon', 'kind', 'order']);
+        allow update: if isOwner(uid) && validTemplate(changed());
+      }
+
+      match /periods/{pid} {
+        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validPeriod(pid, created());
+        allow update: if isOwner(uid) && validPeriod(pid, changed());
+
+        match /expenses/{id} {
+          allow delete: if isOwner(uid);
+          allow create: if isOwner(uid) && isPeriodId(pid) && validExpense(created())
+            && created().hasAll(['name', 'amount', 'icon', 'templateId', 'custom', 'order', 'paid', 'paidAt']);
+          allow update: if isOwner(uid) && validExpense(changed());
+        }
+      }
+
+      match /categories/{id} {
+        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validCategory(created()) && created().hasAll(['name', 'icon', 'color', 'type', 'order', 'archived']);
+        allow update: if isOwner(uid) && validCategory(changed());
+      }
+
+      match /transactions/{id} {
+        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validTransaction(created())
+          && created().hasAll(['type', 'amount', 'categoryId', 'note', 'date', 'periodId', 'createdAt']);
+        allow update: if isOwner(uid) && validTransaction(changed());
+      }
+    }
+    // Everything outside users/{uid} is closed (Firestore denies by default).
   }
 }
