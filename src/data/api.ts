@@ -6,10 +6,14 @@ import {
 import { getFirebase } from '../firebase';
 import { dueDateIso, type PeriodKey, periodId, parsePeriodId } from '../lib/periods';
 import { planTemplateSync, templateExpenseId } from '../lib/sync';
-import { DEFAULT_SETTINGS, type Expense, type PayKind, type PaySettings, type Settings, type Template } from '../lib/types';
+import { DEFAULT_CATEGORIES } from '../lib/spending';
+import {
+  DEFAULT_SETTINGS, type Category, type Expense, type PayKind, type PaySettings, type Settings, type Template, type Transaction,
+} from '../lib/types';
 import { toExpense, toPeriod } from './convert';
 import {
-  expenseRef, expensesCol, periodRef, periodsCol, settingsRef, templateRef, templatesCol, userRef,
+  categoriesCol, categoryRef, expenseRef, expensesCol, periodRef, periodsCol, settingsRef, templateRef, templatesCol,
+  transactionRef, transactionsCol, userRef,
 } from './refs';
 
 const db = () => getFirebase().db;
@@ -208,3 +212,51 @@ export async function syncOpenPeriods(uid: string, templates: Template[]) {
 }
 
 export const historyQuery = (uid: string) => query(periodsCol(uid), orderBy('dueDate', 'desc'));
+
+// ---------- wallet: categories ----------
+
+/** Create the default categories once. Fixed ids make a double run (two devices) harmless. */
+export function seedCategories(uid: string) {
+  const batch = writeBatch(db());
+  for (const c of DEFAULT_CATEGORIES) {
+    const { id, ...rest } = c;
+    batch.set(categoryRef(uid, id), { ...rest, archived: false }, { merge: true });
+  }
+  batch.set(settingsRef(uid), { categoriesSeeded: true }, { merge: true });
+  return batch.commit();
+}
+
+export function markCategoriesSeeded(uid: string) {
+  return setDoc(settingsRef(uid), { categoriesSeeded: true }, { merge: true });
+}
+
+export type CategoryInput = Pick<Category, 'name' | 'icon' | 'color' | 'type'>;
+
+export const newCategoryId = (uid: string) => doc(categoriesCol(uid)).id;
+
+export function addCategory(uid: string, id: string, input: CategoryInput, order: number) {
+  return setDoc(categoryRef(uid, id), { ...input, order, archived: false, createdAt: serverTimestamp() });
+}
+
+export function updateCategory(uid: string, id: string, patch: Partial<CategoryInput & { archived: boolean }>) {
+  return updateDoc(categoryRef(uid, id), patch);
+}
+
+// ---------- wallet: operations ----------
+
+export type TransactionInput = Pick<Transaction, 'type' | 'amount' | 'categoryId' | 'note' | 'date' | 'periodId'>;
+
+export const newTransactionId = (uid: string) => doc(transactionsCol(uid)).id;
+
+/** Also used to restore a deleted operation (same id → undo is exact). */
+export function saveTransaction(uid: string, id: string, input: TransactionInput) {
+  return setDoc(transactionRef(uid, id), { ...input, createdAt: serverTimestamp() });
+}
+
+export function updateTransaction(uid: string, id: string, patch: Partial<TransactionInput>) {
+  return updateDoc(transactionRef(uid, id), patch);
+}
+
+export function deleteTransaction(uid: string, id: string) {
+  return deleteDoc(transactionRef(uid, id));
+}

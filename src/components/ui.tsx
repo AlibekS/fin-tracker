@@ -1,20 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { caretAfterDigits, digitsBefore, formatAmountInput } from '../lib/format';
 
+/** Open sheets, topmost last: Escape closes only the top one when sheets are stacked. */
+const openSheets: object[] = [];
+
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const self = useRef({});
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', onKey);
+    const me = self.current;
+    openSheets.push(me);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', onKey);
+      openSheets.splice(openSheets.indexOf(me), 1);
       document.body.style.overflow = prev;
     };
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && openSheets[openSheets.length - 1] === self.current && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // Portal: a sheet opened from inside another sheet must not be positioned inside its scroll box.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <div className="animate-sheet relative max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-800 bg-slate-900 p-5 pb-safe shadow-2xl sm:rounded-3xl">
@@ -26,7 +37,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         </div>
         <div className="pb-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

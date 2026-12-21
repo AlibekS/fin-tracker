@@ -13,3 +13,7 @@ export const periodRef = (uid: string, pid: string) => doc(db(), 'users', uid, '
 export const expensesCol = (uid: string, pid: string) => collection(db(), 'users', uid, 'periods', pid, 'expenses');
 export const expenseRef = (uid: string, pid: string, id: string) =>
   doc(db(), 'users', uid, 'periods', pid, 'expenses', id);
+export const categoriesCol = (uid: string) => collection(db(), 'users', uid, 'categories');
+export const categoryRef = (uid: string, id: string) => doc(db(), 'users', uid, 'categories', id);
+export const transactionsCol = (uid: string) => collection(db(), 'users', uid, 'transactions');
+export const transactionRef = (uid: string, id: string) => doc(db(), 'users', uid, 'transactions', id);

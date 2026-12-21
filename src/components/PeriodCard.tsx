@@ -27,31 +27,14 @@ export function PeriodCard(p: Props) {
 
   return (
     <section className="card overflow-hidden">
-      <div className="flex items-center gap-1 border-b border-slate-800 px-2 py-2">
-        <button className="icon-btn" onClick={p.onPrev} aria-label="Предыдущий период">
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <div className="min-w-0 flex-1 text-center">
-          <div className="truncate text-sm font-semibold">{p.title}</div>
-          {p.isCurrent ? (
-            <div className="text-[11px] font-medium uppercase tracking-wide text-emerald-400">Текущий период</div>
-          ) : (
-            <div className="flex justify-center gap-3 text-[11px] font-medium">
-              <button className="text-sky-400 hover:underline" onClick={p.onGoCurrent}>
-                К текущему
-              </button>
-              {p.onMakeCurrent && (
-                <button className="text-slate-400 hover:underline" onClick={p.onMakeCurrent}>
-                  Сделать текущим
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        <button className="icon-btn" onClick={p.onNext} aria-label="Следующий период">
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
+      <PeriodNav
+        title={p.title}
+        isCurrent={p.isCurrent}
+        onPrev={p.onPrev}
+        onNext={p.onNext}
+        onGoCurrent={p.onGoCurrent}
+        onMakeCurrent={p.onMakeCurrent}
+      />
 
       <div className="p-4">
         {p.received ? (
@@ -114,6 +97,46 @@ function Tile({ label, value, className }: { label: string; value: number; class
     <div className="bg-slate-900 px-4 py-3">
       <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
       <div className={`mt-0.5 text-lg font-semibold tabular-nums ${className}`}>{formatMoney(value)}</div>
+    </div>
+  );
+}
+
+export interface PeriodNavProps {
+  title: string;
+  isCurrent: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onGoCurrent: () => void;
+  onMakeCurrent?: () => void;
+}
+
+/** ‹ Period title › with "current" mark — shared by the payments card and the wallet. */
+export function PeriodNav(n: PeriodNavProps) {
+  return (
+    <div className="flex items-center gap-1 border-b border-slate-800 px-2 py-2">
+      <button className="icon-btn" onClick={n.onPrev} aria-label="Предыдущий период">
+        <ChevronLeft className="h-5 w-5" />
+      </button>
+      <div className="min-w-0 flex-1 text-center">
+        <div className="truncate text-sm font-semibold">{n.title}</div>
+        {n.isCurrent ? (
+          <div className="text-[11px] font-medium uppercase tracking-wide text-emerald-400">Текущий период</div>
+        ) : (
+          <div className="flex justify-center gap-3 text-[11px] font-medium">
+            <button className="text-sky-400 hover:underline" onClick={n.onGoCurrent}>
+              К текущему
+            </button>
+            {n.onMakeCurrent && (
+              <button className="text-slate-400 hover:underline" onClick={n.onMakeCurrent}>
+                Сделать текущим
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <button className="icon-btn" onClick={n.onNext} aria-label="Следующий период">
+        <ChevronRight className="h-5 w-5" />
+      </button>
     </div>
   );
 }

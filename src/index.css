@@ -35,6 +35,9 @@ body {
   .btn-ghost {
     @apply btn text-slate-300 hover:bg-slate-800;
   }
+  .btn-expense {
+    @apply bg-rose-400 text-slate-950 hover:bg-rose-300;
+  }
   .btn-danger {
     @apply btn bg-rose-500/15 text-rose-300 hover:bg-rose-500/25;
   }

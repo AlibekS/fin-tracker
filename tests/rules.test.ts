@@ -27,6 +27,8 @@ beforeEach(async () => {
     await setDoc(doc(db, 'users/alice'), { name: 'Alice' });
     await setDoc(doc(db, 'users/alice/templates/t1'), { name: 'Садик', amount: 40000 });
     await setDoc(doc(db, 'users/alice/periods/2026-12-avans/expenses/e1'), { name: 'Аиде', amount: 25000 });
+    await setDoc(doc(db, 'users/alice/categories/c1'), { name: 'Продукты', type: 'expense' });
+    await setDoc(doc(db, 'users/alice/transactions/x1'), { type: 'expense', amount: 1500, categoryId: 'c1', periodId: '2026-12-avans' });
   });
 });
 
@@ -49,6 +51,9 @@ describe('owner', () => {
     await assertSucceeds(getDoc(doc(db, 'users/alice/periods/2026-12-avans/expenses/e1')));
     await assertSucceeds(setDoc(doc(db, 'users/alice/settings/main'), { avans: { income: 244000, day: 25 } }));
     await assertSucceeds(deleteDoc(doc(db, 'users/alice/templates/t1')));
+    await assertSucceeds(getDocs(collection(db, 'users/alice/transactions')));
+    await assertSucceeds(setDoc(doc(db, 'users/alice/transactions/x2'), { type: 'income', amount: 5000 }));
+    await assertSucceeds(setDoc(doc(db, 'users/alice/categories/c2'), { name: 'Кафе' }));
   });
 });
 
@@ -60,6 +65,9 @@ describe('another signed-in user', () => {
     await assertFails(getDoc(doc(db, 'users/alice/periods/2026-12-avans/expenses/e1')));
     await assertFails(setDoc(doc(db, 'users/alice/templates/evil'), { name: 'x' }));
     await assertFails(deleteDoc(doc(db, 'users/alice/templates/t1')));
+    await assertFails(getDocs(collection(db, 'users/alice/transactions')));
+    await assertFails(getDocs(collection(db, 'users/alice/categories')));
+    await assertFails(setDoc(doc(db, 'users/alice/transactions/evil'), { amount: 1 }));
     await assertFails(getDocs(collection(db, 'users')));
   });
 
