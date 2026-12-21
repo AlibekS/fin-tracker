@@ -1,10 +1,11 @@
-import { Archive, CheckCheck, Layers, ListChecks } from 'lucide-react';
+import { Archive, ChartPie, CheckCheck, Layers, ListChecks } from 'lucide-react';
 
-export type Tab = 'expenses' | 'paid' | 'templates' | 'history';
+export type Tab = 'expenses' | 'paid' | 'wallet' | 'templates' | 'history';
 
 const ITEMS: { id: Tab; label: string; Icon: typeof ListChecks }[] = [
   { id: 'expenses', label: 'Расходы', Icon: ListChecks },
   { id: 'paid', label: 'Оплачено', Icon: CheckCheck },
+  { id: 'wallet', label: 'Кошелёк', Icon: ChartPie },
   { id: 'templates', label: 'Шаблоны', Icon: Layers },
   { id: 'history', label: 'История', Icon: Archive },
 ];
@@ -12,7 +13,7 @@ const ITEMS: { id: Tab; label: string; Icon: typeof ListChecks }[] = [
 export function BottomNav({ tab, onChange, badge }: { tab: Tab; onChange: (t: Tab) => void; badge?: number }) {
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-800 bg-slate-950/90 backdrop-blur">
-      <div className="mx-auto grid max-w-xl grid-cols-4">
+      <div className="mx-auto grid max-w-xl grid-cols-5">
         {ITEMS.map(({ id, label, Icon }) => {
           const active = tab === id;
           return (

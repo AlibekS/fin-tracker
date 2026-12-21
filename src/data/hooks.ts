@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { onSnapshot, orderBy, query } from 'firebase/firestore';
-import { DEFAULT_SETTINGS, type Expense, type Period, type Settings, type Template } from '../lib/types';
+import { onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { DEFAULT_SETTINGS, type Category, type Expense, type Period, type Settings, type Template, type Transaction } from '../lib/types';
+import { rangeFilterKey, sortTransactions, type RangeFilter } from '../lib/spending';
 import { sortExpenses } from '../lib/periods';
-import { toExpense, toPeriod, toSettings, toTemplate } from './convert';
-import { expensesCol, periodRef, settingsRef, templatesCol } from './refs';
+import { toCategory, toExpense, toPeriod, toSettings, toTemplate, toTransaction } from './convert';
+import { categoriesCol, expensesCol, periodRef, settingsRef, templatesCol, transactionsCol } from './refs';
 import { historyQuery } from './api';
 
 type OnError = (e: Error) => void;
@@ -94,6 +95,52 @@ export function useHistory(uid: string, enabled: boolean, onError: OnError) {
     );
   }, [uid, enabled]);
   return state;
+}
+
+export function useCategories(uid: string, onError: OnError) {
+  const [state, setState] = useState<{ categories: Category[]; loading: boolean; synced: boolean }>({ categories: [], loading: true, synced: false });
+  useEffect(
+    () =>
+      onSnapshot(
+        categoriesCol(uid),
+        { includeMetadataChanges: true },
+        (s) =>
+          setState({
+            categories: s.docs.map(toCategory).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ru')),
+            loading: false,
+            // Confirmed by the server, not just the offline cache.
+            synced: !s.metadata.fromCache,
+          }),
+        (e) => {
+          setState((p) => ({ ...p, loading: false }));
+          onError(e);
+        },
+      ),
+    [uid],
+  );
+  return state;
+}
+
+/** Wallet operations of one period, or of every period whose id starts with a prefix (month / year). */
+export function useTransactions(uid: string, filter: RangeFilter, onError: OnError) {
+  const fkey = rangeFilterKey(filter);
+  const [state, setState] = useState<{ fkey: string; list: Transaction[] } | null>(null);
+  useEffect(() => {
+    const q =
+      'periodId' in filter
+        ? query(transactionsCol(uid), where('periodId', '==', filter.periodId))
+        : query(transactionsCol(uid), where('periodId', '>=', filter.prefix), where('periodId', '<=', `${filter.prefix}\uf8ff`));
+    return onSnapshot(
+      q,
+      (s) => setState({ fkey, list: sortTransactions(s.docs.map(toTransaction)) }),
+      (e) => {
+        setState({ fkey, list: [] });
+        onError(e);
+      },
+    );
+  }, [uid, fkey]);
+  const fresh = state?.fkey === fkey;
+  return { transactions: fresh ? state.list : [], loading: !fresh };
 }
 
 /** Today's local date as YYYY-MM-DD; refreshes when the day changes or the app comes back to focus. */

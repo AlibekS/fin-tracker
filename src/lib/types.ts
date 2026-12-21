@@ -15,6 +15,8 @@ export interface Settings {
   salary: PaySettings;
   /** Period the user has chosen as current (null → pick by date). */
   currentPeriodId: string | null;
+  /** Default wallet categories were created once (so deleted defaults don't come back). */
+  categoriesSeeded: boolean;
 }
 
 export interface Profile {
@@ -75,4 +77,34 @@ export const DEFAULT_SETTINGS: Settings = {
   avans: { income: 0, day: 25 },
   salary: { income: 0, day: 10 },
   currentPeriodId: null,
+  categoriesSeeded: false,
 };
+
+// ---------- wallet (day-to-day spending from the free remainder) ----------
+
+export type TxType = 'expense' | 'income';
+
+export interface Category {
+  id: string;
+  name: string;
+  icon: string;
+  /** Slot in CATEGORY_COLORS. */
+  color: number;
+  type: TxType;
+  order: number;
+  /** Deleted by the user: hidden from pickers, kept so old operations still show their name. */
+  archived: boolean;
+}
+
+export interface Transaction {
+  id: string;
+  type: TxType;
+  amount: number;
+  categoryId: string;
+  note: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** Period whose free remainder this operation belongs to. */
+  periodId: string;
+  createdAt?: Timestamp;
+}

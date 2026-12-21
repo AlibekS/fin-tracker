@@ -19,6 +19,7 @@ import { HistoryTab } from './HistoryTab';
 import { IncomeForm } from './IncomeForm';
 import { PeriodCard } from './PeriodCard';
 import { TemplatesTab } from './TemplatesTab';
+import { WalletTab } from './WalletTab';
 import { useToast } from './Toast';
 import { Spinner } from './ui';
 
@@ -209,6 +210,19 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
   // ---------- render ----------
 
   const showPeriod = tab === 'expenses' || tab === 'paid';
+  const nav = {
+    title: periodTitle(key),
+    isCurrent,
+    onPrev: () => view(periodId(prevKey(key))),
+    onNext: () => view(periodId(nextKey(key))),
+    onGoCurrent: () => view(null),
+    onMakeCurrent: canBeCurrent(key, today, settings)
+      ? () => {
+          run(api.setCurrentPeriod(uid, pid));
+          setViewedId(null);
+        }
+      : undefined,
+  };
 
   return (
     <div className="min-h-screen">
@@ -223,25 +237,13 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
           <>
             {showPeriod && (
               <PeriodCard
-                title={periodTitle(key)}
+                {...nav}
                 dueDate={dueDate}
                 income={income}
                 received={received}
                 receivedAt={ps.period?.receivedAt?.toDate() ?? null}
-                isCurrent={isCurrent}
                 disabled={busy}
                 summary={summary}
-                onPrev={() => view(periodId(prevKey(key)))}
-                onNext={() => view(periodId(nextKey(key)))}
-                onGoCurrent={() => view(null)}
-                onMakeCurrent={
-                  canBeCurrent(key, today, settings)
-                    ? () => {
-                        run(api.setCurrentPeriod(uid, pid));
-                        setViewedId(null);
-                      }
-                    : undefined
-                }
                 onReceive={receive}
                 onUnreceive={unreceive}
                 onEditIncome={() => setDialog({ type: 'income' })}
@@ -268,6 +270,20 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
 
             {tab === 'paid' && !ps.loading && (
               <PaidList items={paid} onUnpay={(e) => setPaid(e, false)} onOpen={(e) => setDialog({ type: 'edit', e })} />
+            )}
+
+            {tab === 'wallet' && (
+              <WalletTab
+                uid={uid}
+                categoriesSeeded={settings.categoriesSeeded}
+                periodKey={key}
+                nav={nav}
+                free={summary.free}
+                received={received}
+                periodLoading={ps.loading}
+                today={today}
+                onError={onError}
+              />
             )}
 
             {tab === 'templates' && <TemplatesTab templates={templates} settings={settings} syncTarget={syncTarget} {...templateActions} />}

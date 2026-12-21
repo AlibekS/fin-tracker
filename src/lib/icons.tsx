@@ -1,5 +1,6 @@
 import {
-  Apple, Baby, Banknote, Beer, Bone, BookOpen, Bot, Briefcase, Bus, Cake, Calendar, Car, Cat,
+  Apple, Bike, CarTaxiFront, Cigarette, Popcorn, ShoppingBag, ShoppingBasket, Sofa, Wine,
+  Baby, Banknote, Beer, Bone, BookOpen, Bot, Briefcase, Bus, Cake, Calendar, Car, Cat,
   CircleDollarSign, Cloud, Coffee, Coins, CreditCard, Dog, Droplet, Dumbbell, EighthNotes, Film,
   Flame, Fuel, Gamepad2, Gem, Gift, GraduationCap, Hammer, HandCoins, Handshake, Headphones, Heart,
   HeartPulse, House, Landmark, Laptop, Lightbulb, Monitor, Package, Percent, Phone, PiggyBank, Pill,
@@ -79,6 +80,15 @@ export const ICONS: Record<string, LucideIcon> = {
   tag: Tag,
   calendar: Calendar,
   'circle-dollar': CircleDollarSign,
+  // Added for wallet categories.
+  basket: ShoppingBasket,
+  'shopping-bag': ShoppingBag,
+  taxi: CarTaxiFront,
+  bike: Bike,
+  sofa: Sofa,
+  wine: Wine,
+  popcorn: Popcorn,
+  cigarette: Cigarette,
 };
 
 export const DEFAULT_ICON = 'wallet';
