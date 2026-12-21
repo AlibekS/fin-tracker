@@ -3,13 +3,12 @@ import { Info, Minus, Plus, ReceiptText, Settings2 } from 'lucide-react';
 import * as api from '../data/api';
 import { useCategories, useTransactions } from '../data/hooks';
 import { formatMoney } from '../lib/format';
-import { periodTitle } from '../lib/labels';
-import { parsePeriodId, periodId, type PeriodKey } from '../lib/periods';
+import { parsePeriodId, periodId, shiftKey, type PeriodKey } from '../lib/periods';
 import {
-  NEUTRAL_COLOR, RANGE_LABEL, categoryColor, categoryTotals, dayLabel, foldSlices, groupByDate, rangeFilter, rangeTitle,
-  summarizeWallet, type SpendRange,
+  NEUTRAL_COLOR, OTHER_SLICE, RANGE_LABEL, categoryColor, categoryTotals, dayLabel, defaultTxDate, foldSlices, groupByDate,
+  highlightedSlice, rangeFilter, rangeTitle, sliceId, summarizeWallet, type SpendRange,
 } from '../lib/spending';
-import type { Transaction, TxType } from '../lib/types';
+import type { Settings, Transaction, TxType } from '../lib/types';
 import { CategoriesSheet, CategoryIcon, TypeSwitch } from './CategoryForms';
 import { DonutChart, type DonutSlice } from './DonutChart';
 import { PeriodNav, type PeriodNavProps } from './PeriodCard';
@@ -19,9 +18,14 @@ import { EmptyState, Spinner } from './ui';
 
 interface Props {
   uid: string;
-  categoriesSeeded: boolean;
+  settings: Settings;
   periodKey: PeriodKey;
+  isCurrent: boolean;
   nav: PeriodNavProps;
+  /** Open another period (null → the current one). */
+  onView: (pid: string | null) => void;
+  /** An operation was saved into this period. */
+  onPeriodUsed: (key: PeriodKey) => void;
   /** "Свободно" of the period: income minus all planned payments, recomputed live. */
   free: number;
   received: boolean;
@@ -32,7 +36,8 @@ interface Props {
 
 type Dialog = { type: 'add'; tx: TxType } | { type: 'edit'; t: Transaction } | { type: 'categories' } | null;
 
-const OTHER_ID = '__other';
+/** ‹ › step in payouts for each range: one payout, one month (two payouts), one year. */
+const NAV_STEP: Record<SpendRange, number> = { period: 1, month: 2, year: 24 };
 const MISSING = { name: 'Без категории' };
 
 function plural(n: number, one: string, few: string, many: string) {
@@ -45,7 +50,7 @@ function plural(n: number, one: string, few: string, many: string) {
 const opsCount = (n: number) => `${n} ${plural(n, 'операция', 'операции', 'операций')}`;
 const percent = (share: number) => (share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`);
 
-export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, received, periodLoading, today, onError }: Props) {
+export function WalletTab({ uid, settings, periodKey, isCurrent, nav, onView, onPeriodUsed, free, received, periodLoading, today, onError }: Props) {
   const toast = useToast();
   const run = useCallback((p: Promise<unknown>) => void p.catch(onError), [onError]);
 
@@ -56,15 +61,24 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
   const [dialog, setDialog] = useState<Dialog>(null);
 
   const pid = periodId(periodKey);
+  // Balance always comes from the viewed period's own listener, so switching the analytics range
+  // never shows it without the spending (the range list reloads, the period list stays).
+  const { transactions: periodTxs, loading: periodTxLoading } = useTransactions(uid, { periodId: pid }, onError);
   const { transactions, loading: txLoading } = useTransactions(uid, rangeFilter(periodKey, range), onError);
 
-  // Default categories, once per user. Decided on server data only, so a fresh device never seeds twice.
+  // Default categories, once per user, decided on server data only (a fresh device never seeds twice).
+  // Seed when none of the defaults exist yet, even if the user already made own categories offline;
+  // defaults have fixed ids, so seeding never touches the user's own ones. Retried after a failure.
   const seeding = useRef(false);
   useEffect(() => {
-    if (categoriesSeeded || !synced || seeding.current) return;
+    if (settings.categoriesSeeded || !synced || seeding.current) return;
     seeding.current = true;
-    run(categories.length ? api.markCategoriesSeeded(uid) : api.seedCategories(uid));
-  }, [categoriesSeeded, synced]);
+    const hasDefaults = categories.some((c) => c.id.startsWith('def-'));
+    (hasDefaults ? api.markCategoriesSeeded(uid) : api.seedCategories(uid)).catch((e) => {
+      seeding.current = false;
+      onError(e);
+    });
+  }, [settings.categoriesSeeded, synced]);
 
   useEffect(() => setSelected(null), [pid, range, chartType]);
 
@@ -76,28 +90,42 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
     return c ? categoryColor(c.color) : NEUTRAL_COLOR;
   };
 
-  // The range always contains the viewed period, so its operations are a subset of the loaded list.
-  const periodTxs = range === 'period' ? transactions : transactions.filter((t) => t.periodId === pid);
+  const balanceLoading = periodLoading || periodTxLoading;
   const wallet = summarizeWallet(free, periodTxs);
   const available = wallet.free + wallet.income;
   const spentShare = available > 0 ? Math.min(1, wallet.spent / available) : wallet.spent > 0 ? 1 : 0;
 
   const totals = categoryTotals(transactions, chartType);
   const typeCount = totals.items.reduce((s, x) => s + x.count, 0);
-  const slices: DonutSlice[] = foldSlices(totals.items, 8).map((s) => ({
-    id: s.categoryId ?? OTHER_ID,
+  const folded = foldSlices(totals.items, 8);
+  const slices: DonutSlice[] = folded.map((s) => ({
+    id: sliceId(s),
     value: s.total,
     color: s.categoryId ? colorOf(s.categoryId) : NEUTRAL_COLOR,
     label: `${s.categoryId ? catName(s.categoryId) : 'Остальные'}: ${formatMoney(s.total)} (${percent(s.share)})`,
   }));
-  const selectedItem = totals.items.find((x) => x.categoryId === selected) ?? null;
+  // The hole shows the selected category, or the folded "Остальные" slice as a whole.
+  const otherSlice = folded.find((s) => s.categoryId === null);
+  const selectedItem =
+    selected === OTHER_SLICE && otherSlice
+      ? { name: 'Остальные', total: otherSlice.total, share: otherSlice.share, count: otherSlice.count }
+      : (() => {
+          const x = totals.items.find((i) => i.categoryId === selected);
+          return x ? { name: catName(x.categoryId), total: x.total, share: x.share, count: x.count } : null;
+        })();
   const loading = catsLoading || txLoading;
 
   // ---------- actions ----------
 
-  const addTx = (type: TxType, v: { amount: number; categoryId: string; note: string; date: string }) => {
+  const usedPeriod = (id: string) => {
+    const k = parsePeriodId(id);
+    if (k) onPeriodUsed(k);
+  };
+
+  const addTx = (type: TxType, v: { amount: number; categoryId: string; note: string; date: string; periodId: string }) => {
     const id = api.newTransactionId(uid);
-    run(api.saveTransaction(uid, id, { type, ...v, periodId: pid }));
+    run(api.saveTransaction(uid, id, { type, ...v }));
+    usedPeriod(v.periodId);
     toast({
       message: `${type === 'expense' ? 'Расход' : 'Доход'}: ${catName(v.categoryId)} · ${formatMoney(v.amount)}`,
       actionLabel: 'Отменить',
@@ -113,7 +141,14 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
       actionLabel: 'Отменить',
       duration: 8000,
       onAction: () =>
-        run(api.saveTransaction(uid, t.id, { type: t.type, amount: t.amount, categoryId: t.categoryId, note: t.note, date: t.date, periodId: t.periodId })),
+        run(
+          api.saveTransaction(
+            uid,
+            t.id,
+            { type: t.type, amount: t.amount, categoryId: t.categoryId, note: t.note, date: t.date, periodId: t.periodId },
+            t.createdAt,
+          ),
+        ),
     });
   };
 
@@ -150,10 +185,17 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
     <div className="space-y-4">
       {/* Balance of the viewed period */}
       <section className="card overflow-hidden">
-        <PeriodNav {...nav} />
+        <PeriodNav
+          {...nav}
+          // In month / year analytics the arrows step by a month / a year, not by one payout.
+          onPrev={() => onView(periodId(shiftKey(periodKey, -NAV_STEP[range])))}
+          onNext={() => onView(periodId(shiftKey(periodKey, NAV_STEP[range])))}
+          prevLabel={range === 'year' ? 'Предыдущий год' : range === 'month' ? 'Предыдущий месяц' : undefined}
+          nextLabel={range === 'year' ? 'Следующий год' : range === 'month' ? 'Следующий месяц' : undefined}
+        />
         <div className="p-4">
           <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Можно потратить</div>
-          {periodLoading ? (
+          {balanceLoading ? (
             <div className="py-2">
               <Spinner className="h-6 w-6" />
             </div>
@@ -169,12 +211,12 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
           )}
         </div>
         <div className="grid grid-cols-3 gap-px border-t border-slate-800 bg-slate-800">
-          <Tile label="Свободно" value={formatMoney(wallet.free)} className={wallet.free < 0 ? 'text-rose-400' : 'text-sky-400'} />
-          <Tile label="Доходы" value={`+${formatMoney(wallet.income)}`} className="text-emerald-400" />
-          <Tile label="Траты" value={`−${formatMoney(wallet.spent)}`} className="text-rose-300" />
+          <Tile label="Свободно" value={balanceLoading ? '…' : formatMoney(wallet.free)} className={balanceLoading ? 'text-slate-600' : wallet.free < 0 ? 'text-rose-400' : 'text-sky-400'} />
+          <Tile label="Доходы" value={balanceLoading ? '…' : `+${formatMoney(wallet.income)}`} className={balanceLoading ? 'text-slate-600' : 'text-emerald-400'} />
+          <Tile label="Траты" value={balanceLoading ? '…' : `−${formatMoney(wallet.spent)}`} className={balanceLoading ? 'text-slate-600' : 'text-rose-300'} />
         </div>
         <div className="h-1 bg-slate-800" role="meter" aria-label="Потрачено от доступного" aria-valuenow={Math.round(spentShare * 100)} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full bg-rose-400 transition-all" style={{ width: `${spentShare * 100}%` }} />
+          <div className="h-full bg-rose-400 transition-all" style={{ width: `${balanceLoading ? 0 : spentShare * 100}%` }} />
         </div>
       </section>
 
@@ -214,10 +256,10 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
           />
         ) : (
           <>
-            <DonutChart slices={slices} selectedId={selected} onSelect={setSelected}>
+            <DonutChart slices={slices} selectedId={highlightedSlice(selected, folded)} onSelect={setSelected}>
               {selectedItem ? (
                 <>
-                  <span className="max-w-full truncate text-xs text-slate-400">{catName(selectedItem.categoryId)}</span>
+                  <span className="max-w-full truncate text-xs text-slate-400">{selectedItem.name}</span>
                   <span className="text-xl font-bold tabular-nums">{formatMoney(selectedItem.total)}</span>
                   <span className="text-xs text-slate-400">
                     {percent(selectedItem.share)} · {opsCount(selectedItem.count)}
@@ -331,8 +373,8 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
         <TransactionForm
           type={dialog.tx}
           categories={categories}
-          today={today}
-          note={`Учтётся в остатке периода «${periodTitle(periodKey)}».`}
+          periodKey={periodKey}
+          defaultDate={defaultTxDate(periodKey, isCurrent, today, settings)}
           onCreateCategory={createCategory}
           onClose={() => setDialog(null)}
           onSubmit={(v) => {
@@ -347,11 +389,8 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
           type={dialog.t.type}
           initial={dialog.t}
           categories={categories}
-          today={today}
-          note={(() => {
-            const k = parsePeriodId(dialog.t.periodId);
-            return k ? `Период: «${periodTitle(k)}».` : undefined;
-          })()}
+          periodKey={periodKey}
+          defaultDate={today}
           onCreateCategory={createCategory}
           onClose={() => setDialog(null)}
           onDelete={() => {
@@ -360,6 +399,7 @@ export function WalletTab({ uid, categoriesSeeded, periodKey, nav, free, receive
           }}
           onSubmit={(v) => {
             run(api.updateTransaction(uid, dialog.t.id, v));
+            if (v.periodId !== dialog.t.periodId) usedPeriod(v.periodId);
             setDialog(null);
           }}
         />

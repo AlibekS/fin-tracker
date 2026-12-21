@@ -47,18 +47,24 @@ export interface PeriodState {
   /** null while loading or if the period has not been created yet. */
   period: Period | null;
   exists: boolean;
+  /**
+   * "Does not exist" was confirmed by the server, not just read from the offline cache.
+   * Creating a period from a stale "does not exist" would overwrite one made on another device.
+   */
+  absenceConfirmed: boolean;
   expenses: Expense[];
   loading: boolean;
 }
 
 export function usePeriod(uid: string, pid: string, onError: OnError): PeriodState {
-  const [period, setPeriod] = useState<{ pid: string; period: Period | null; exists: boolean } | null>(null);
+  const [period, setPeriod] = useState<{ pid: string; period: Period | null; exists: boolean; fromCache: boolean } | null>(null);
   const [expenses, setExpenses] = useState<{ pid: string; list: Expense[] } | null>(null);
 
   useEffect(() => {
     const unsubPeriod = onSnapshot(
       periodRef(uid, pid),
-      (s) => setPeriod({ pid, period: s.exists() ? toPeriod(s) : null, exists: s.exists() }),
+      { includeMetadataChanges: true },
+      (s) => setPeriod({ pid, period: s.exists() ? toPeriod(s) : null, exists: s.exists(), fromCache: s.metadata.fromCache }),
       onError,
     );
     const unsubExpenses = onSnapshot(
@@ -76,6 +82,7 @@ export function usePeriod(uid: string, pid: string, onError: OnError): PeriodSta
   return {
     period: fresh ? period.period : null,
     exists: fresh ? period.exists : false,
+    absenceConfirmed: fresh ? !period.exists && !period.fromCache : false,
     expenses: fresh ? expenses.list : [],
     loading: !fresh,
   };

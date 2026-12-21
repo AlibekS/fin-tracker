@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { formatNumber, parseAmount } from '../lib/format';
+import { periodTitle } from '../lib/labels';
+import { nextKey, parsePeriodId, periodId, prevKey, type PeriodKey } from '../lib/periods';
 import { CATEGORY_COLORS } from '../lib/spending';
 import type { Category, Transaction, TxType } from '../lib/types';
 import { CategoryForm, CategoryIcon, type CategoryFormValue } from './CategoryForms';
@@ -11,14 +13,16 @@ export interface TransactionFormValue {
   categoryId: string;
   note: string;
   date: string;
+  periodId: string;
 }
 
 interface Props {
   type: TxType;
   initial?: Transaction;
   categories: Category[];
-  today: string;
-  note?: string;
+  /** Period a new operation goes to (an existing one keeps its own, both can be changed). */
+  periodKey: PeriodKey;
+  defaultDate: string;
   onSubmit: (v: TransactionFormValue) => void;
   onDelete?: () => void;
   /** Creates a category and returns its id, so it can be picked right away. */
@@ -26,11 +30,12 @@ interface Props {
   onClose: () => void;
 }
 
-export function TransactionForm({ type, initial, categories, today, note, onSubmit, onDelete, onCreateCategory, onClose }: Props) {
+export function TransactionForm({ type, initial, categories, periodKey, defaultDate, onSubmit, onDelete, onCreateCategory, onClose }: Props) {
   const [amount, setAmount] = useState(initial ? formatNumber(initial.amount) : '');
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '');
   const [text, setText] = useState(initial?.note ?? '');
-  const [date, setDate] = useState(initial?.date ?? today);
+  const [date, setDate] = useState(initial?.date ?? defaultDate);
+  const [period, setPeriod] = useState<PeriodKey>((initial && parsePeriodId(initial.periodId)) || periodKey);
   const [creating, setCreating] = useState(false);
 
   // Archived categories stay pickable only for the operation that already uses one.
@@ -41,7 +46,7 @@ export function TransactionForm({ type, initial, categories, today, note, onSubm
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid) onSubmit({ amount: parsed, categoryId, note: text.trim(), date });
+    if (valid) onSubmit({ amount: parsed, categoryId, note: text.trim(), date, periodId: periodId(period) });
   };
 
   const title = initial ? (isExpense ? 'Расход' : 'Доход') : isExpense ? 'Новый расход' : 'Новый доход';
@@ -111,7 +116,21 @@ export function TransactionForm({ type, initial, categories, today, note, onSubm
           </div>
         </div>
 
-        {note && <p className="text-xs text-slate-500">{note}</p>}
+        <div>
+          <span className="label">Период</span>
+          <div className="flex items-center rounded-xl border border-slate-700 bg-slate-950">
+            <button type="button" className="icon-btn" onClick={() => setPeriod(prevKey(period))} aria-label="Предыдущий период">
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <span className="min-w-0 flex-1 truncate text-center text-sm">{periodTitle(period)}</span>
+            <button type="button" className="icon-btn" onClick={() => setPeriod(nextKey(period))} aria-label="Следующий период">
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-slate-500">
+            {isExpense ? 'Вычитается из остатка' : 'Добавляется к остатку'} этого периода.
+          </p>
+        </div>
 
         <div className="flex gap-2 pt-1">
           {onDelete && (
@@ -120,7 +139,7 @@ export function TransactionForm({ type, initial, categories, today, note, onSubm
               Удалить
             </button>
           )}
-          <button type="submit" className={`flex-1 ${isExpense ? 'btn btn-expense' : 'btn-primary'}`} disabled={!valid}>
+          <button type="submit" className={`flex-1 ${isExpense ? 'btn-expense' : 'btn-primary'}`} disabled={!valid}>
             {initial ? 'Сохранить' : 'Добавить'}
           </button>
         </div>

@@ -44,6 +44,19 @@ interface UnpaidProps {
 }
 
 export function UnpaidList({ items, received, allPaid, isCurrent, nextTitle, onPay, onOpen, onGoNext }: UnpaidProps) {
+  // Payments stay marked after "Отменить получение": say so instead of celebrating an unreceived period.
+  if (allPaid && !received) {
+    return (
+      <div className="card">
+        <EmptyState
+          icon={<CheckCheck className="h-6 w-6" />}
+          title="Все расходы отмечены оплаченными"
+          text="Доход этого периода пока не отмечен полученным. Вернуть расход в список можно во вкладке «Оплачено»."
+        />
+      </div>
+    );
+  }
+
   if (allPaid) {
     return (
       <div className="card flex flex-col items-center px-6 py-8 text-center">

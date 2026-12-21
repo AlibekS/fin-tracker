@@ -1,7 +1,7 @@
 import { monthName } from './format';
 import { periodTitle } from './labels';
-import { periodId, type PeriodKey } from './periods';
-import type { Category, Transaction, TxType } from './types';
+import { dueDateIso, nextKey, periodId, type PeriodKey } from './periods';
+import type { Category, Settings, Transaction, TxType } from './types';
 
 /**
  * Category colours: 8 categorical hues stepped for the dark surface, in a fixed order that keeps
@@ -118,15 +118,37 @@ export interface Slice {
   /** null for the folded "other" slice. */
   categoryId: string | null;
   total: number;
+  count: number;
   share: number;
 }
 
 /** Donut slices: the largest `max - 1` categories, the rest folded into one "other" slice. */
 export function foldSlices(items: CategoryTotal[], max = 8): Slice[] {
-  if (items.length <= max) return items.map(({ categoryId, total, share }) => ({ categoryId, total, share }));
-  const head = items.slice(0, max - 1).map(({ categoryId, total, share }) => ({ categoryId, total, share }));
+  if (items.length <= max) return items.map(({ categoryId, total, count, share }) => ({ categoryId, total, count, share }));
+  const head = items.slice(0, max - 1).map(({ categoryId, total, count, share }) => ({ categoryId, total, count, share }));
   const tail = items.slice(max - 1);
-  return [...head, { categoryId: null, total: tail.reduce((s, x) => s + x.total, 0), share: tail.reduce((s, x) => s + x.share, 0) }];
+  const sum = (f: (x: CategoryTotal) => number) => tail.reduce((s, x) => s + f(x), 0);
+  return [...head, { categoryId: null, total: sum((x) => x.total), count: sum((x) => x.count), share: sum((x) => x.share) }];
+}
+
+export const OTHER_SLICE = '__other';
+export const sliceId = (s: Slice) => s.categoryId ?? OTHER_SLICE;
+
+/** Which slice to highlight for a selection: a category folded into "other" lights up the "other" slice. */
+export function highlightedSlice(selected: string | null, slices: Slice[]): string | null {
+  if (selected === null) return null;
+  if (slices.some((s) => sliceId(s) === selected)) return selected;
+  return slices.some((s) => s.categoryId === null) ? OTHER_SLICE : null;
+}
+
+/**
+ * Date a new operation starts with: today in the current period; in another period, today if it falls inside
+ * that period's time (from its payout to the next one), else the period's payout date.
+ */
+export function defaultTxDate(key: PeriodKey, isCurrent: boolean, todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): string {
+  if (isCurrent) return todayIso;
+  const start = dueDateIso(key, s);
+  return todayIso >= start && todayIso < dueDateIso(nextKey(key), s) ? todayIso : start;
 }
 
 /** Newest first: by date, then by creation time. */
