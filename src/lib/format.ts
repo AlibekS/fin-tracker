@@ -12,7 +12,10 @@ export function formatMoney(value: number): string {
   return `${formatNumber(value)}${NBSP}₸`;
 }
 
-/** Text typed by the user → whole tenge. "244 000" / "1 690,50" → 244000 / 1690. Empty → NaN. */
+/** Longest amount accepted (999 999 999 999 ₸): keeps every value an exact integer. */
+export const MAX_AMOUNT_DIGITS = 12;
+
+/** Text typed by the user → whole tenge, rounded. "244 000" / "1 690,50" → 244000 / 1691. Empty → NaN. */
 export function parseAmount(input: string): number {
   const cleaned = input.replace(/[\s ₸]/g, '').replace(',', '.');
   if (!cleaned) return NaN;
@@ -20,9 +23,17 @@ export function parseAmount(input: string): number {
   return Math.round(Number(cleaned));
 }
 
-/** For live formatting in inputs: keep digits only and group them. */
+/**
+ * For live formatting in inputs: keep digits only and group them.
+ * A trailing ",50" / ".5" (1–2 digits) is a fraction, as in pasted bank statements: it is rounded,
+ * not glued onto the whole part. Three digits after a dot ("1.690") are a thousands group.
+ */
 export function formatAmountInput(input: string): string {
-  const digits = input.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  const compact = input.replace(/[\s₸]/g, '');
+  const fraction = /^(.*\d)[.,](\d{1,2})$/.exec(compact);
+  let digits = (fraction ? fraction[1] : compact).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  if (fraction && digits) digits = String(Math.round(Number(`${digits}.${fraction[2]}`)));
+  digits = digits.slice(0, MAX_AMOUNT_DIGITS);
   return digits ? formatNumber(Number(digits)) : '';
 }
 

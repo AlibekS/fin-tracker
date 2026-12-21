@@ -10,7 +10,8 @@ export interface SyncPlan {
 
 /**
  * Bring a period's template-based expenses in line with the templates of its payout.
- * Paid or hand-edited expenses keep their name/amount (only the order follows the template).
+ * Paid or hand-edited expenses keep their name/amount (only the order follows the template), and stay in the
+ * period when their template is deleted or moved to the other payout.
  * Templates the user removed from this period are not re-added.
  */
 export function planTemplateSync(templates: Template[], expenses: Expense[], removedTemplateIds: string[]): SyncPlan {
@@ -39,7 +40,7 @@ export function planTemplateSync(templates: Template[], expenses: Expense[], rem
   }
 
   for (const e of expenses) {
-    if (e.templateId && !templateIds.has(e.templateId) && !e.paid) plan.remove.push(e.id);
+    if (e.templateId && !templateIds.has(e.templateId) && !e.paid && !e.custom) plan.remove.push(e.id);
   }
   return plan;
 }

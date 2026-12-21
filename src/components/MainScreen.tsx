@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Plus } from 'lucide-react';
 import * as api from '../data/api';
@@ -88,14 +88,24 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
 
   /**
    * Make sure the viewed period exists in Firestore before writing into it.
-   * Returns false while the period is still loading: we cannot know yet whether it exists,
-   * and creating it blindly would overwrite its expenses.
+   * Returns false while the period is still loading, and when "does not exist" comes only from the offline
+   * cache: the period may have been created on another device, and creating it again here would overwrite
+   * its payments once the phone is back online.
    */
   const ensure = (): boolean => {
     if (busy) return false;
-    if (!ps.exists) run(api.createPeriod(uid, key, settings, templates));
+    if (ps.exists) return true;
+    if (!ps.absenceConfirmed) {
+      toast({ message: 'Нет связи с сервером: этот период ещё не загружен. Повторите, когда появится сеть.', tone: 'error', duration: 6000 });
+      return false;
+    }
+    run(api.createPeriod(uid, key, settings, templates));
     return true;
   };
+
+  // A dialog belongs to the period it was opened for: if the period changes under it
+  // (another device, midnight), close it instead of saving into a different period.
+  useEffect(() => setDialog(null), [pid]);
 
   const view = (id: string | null) => {
     setViewedId(id === currentId ? null : id);
@@ -119,7 +129,10 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
       duration: 10_000,
       onAction: () => {
         run(api.setReceived(uid, key, settings, false, null));
-        if (becomesCurrent) run(api.setCurrentPeriod(uid, prevCurrent));
+        if (becomesCurrent) {
+          run(api.setCurrentPeriod(uid, prevCurrent));
+          setViewedId(pid); // stay on the period the user was looking at
+        }
       },
     });
   };
@@ -192,14 +205,13 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
     onSaveIncome: (kind: Template['kind'], amount: number, day: number) => run(api.savePaySettings(uid, kind, { income: amount, day })),
   };
 
+  // Only for a received period: until then its list follows the templates by itself.
   const syncTarget =
-    ps.exists && !busy
+    ps.exists && received && !busy
       ? {
           title: periodTitle(key),
           onSync: () => {
-            const removed = ps.period?.removedTemplateIds ?? [];
-            const exps = ps.expenses;
-            enqueue(() => api.syncPeriodWithTemplates(uid, pid, templates, exps, removed)).then(
+            enqueue(() => api.applyTemplatesToPeriod(uid, pid, templates)).then(
               () => toast({ message: 'Период обновлён из шаблонов' }),
               onError,
             );
@@ -238,6 +250,7 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
             {showPeriod && (
               <PeriodCard
                 {...nav}
+                loading={ps.loading}
                 dueDate={dueDate}
                 income={income}
                 received={received}
@@ -275,9 +288,16 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
             {tab === 'wallet' && (
               <WalletTab
                 uid={uid}
-                categoriesSeeded={settings.categoriesSeeded}
+                settings={settings}
                 periodKey={key}
+                isCurrent={isCurrent}
                 nav={nav}
+                onView={view}
+                onPeriodUsed={(k) => {
+                  // So the period shows up in History. Needs the network; offline it is simply skipped.
+                  if (periodId(k) === pid && ps.exists) return;
+                  api.createPeriodIfMissing(uid, k, settings, templates).catch(() => {});
+                }}
                 free={summary.free}
                 received={received}
                 periodLoading={ps.loading}

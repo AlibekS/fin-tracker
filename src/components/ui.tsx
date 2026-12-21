@@ -69,8 +69,21 @@ export function AmountInput({
   const apply = (raw: string, caret: number) => {
     const digits = raw.replace(/\D/g, '');
     const strippedZeros = digits.length - digits.replace(/^0+(?=\d)/, '').length;
-    pendingCaret.current = Math.max(0, digitsBefore(raw, caret) - strippedZeros);
-    onChange(formatAmountInput(raw));
+    const keep = Math.max(0, digitsBefore(raw, caret) - strippedZeros);
+    const next = formatAmountInput(raw);
+    if (next === value) {
+      // Nothing changed (a letter, a space): there is no re-render, React just puts the old text back after
+      // this handler and the caret would jump to the end. Put it back next to the same digit afterwards.
+      pendingCaret.current = null;
+      const el = ref.current;
+      const pos = caretAfterDigits(next, keep);
+      requestAnimationFrame(() => {
+        if (el && document.activeElement === el) el.setSelectionRange(pos, pos);
+      });
+      return;
+    }
+    pendingCaret.current = keep;
+    onChange(next);
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {

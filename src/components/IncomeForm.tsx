@@ -57,7 +57,7 @@ export function IncomeForm({ title, amount, day, validateDay, note, resetLabel, 
               value={dayValue}
               onChange={(e) => setDayValue(e.target.value.replace(/\D/g, '').slice(0, 2))}
             />
-            {dayError && dayValue !== '' && <p className="mt-1.5 text-xs text-rose-300">{dayError}</p>}
+            {dayError && <p className="mt-1.5 text-xs text-rose-300">{dayError}</p>}
           </div>
         )}
         {note && <p className="text-xs text-slate-500">{note}</p>}

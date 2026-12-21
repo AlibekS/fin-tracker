@@ -113,9 +113,23 @@ export function payDaysError(avansDay: number, salaryDay: number): string | null
   return null;
 }
 
+/** Shift by n payouts (negative → back). */
+export function shiftKey(k: PeriodKey, n: number): PeriodKey {
+  let cur = k;
+  for (let i = 0; i < Math.abs(n); i++) cur = n > 0 ? nextKey(cur) : prevKey(cur);
+  return cur;
+}
+
+/** Order of payouts by their actual due dates (same as key order for valid payout days). */
+function compareByDue(a: PeriodKey, b: PeriodKey, s: Pick<Settings, 'avans' | 'salary'>): number {
+  const da = dueDateIso(a, s);
+  const db = dueDateIso(b, s);
+  return da < db ? -1 : da > db ? 1 : compareKeys(a, b);
+}
+
 /** Can the user pick this period as current? Older periods than the latest due payout are overridden by date. */
 export function canBeCurrent(k: PeriodKey, todayIso: string, s: Pick<Settings, 'avans' | 'salary'>): boolean {
-  return compareKeys(k, latestDueKey(todayIso, s)) >= 0;
+  return compareByDue(k, latestDueKey(todayIso, s), s) >= 0;
 }
 
 /**
@@ -128,7 +142,7 @@ export function resolveCurrentKey(stored: string | null, todayIso: string, s: Pi
   const chosen = stored ? parsePeriodId(stored) : null;
   if (!chosen) return upcomingKey(todayIso, s);
   const floor = latestDueKey(todayIso, s);
-  return compareKeys(chosen, floor) < 0 ? floor : chosen;
+  return compareByDue(chosen, floor, s) < 0 ? floor : chosen;
 }
 
 export interface Summary {

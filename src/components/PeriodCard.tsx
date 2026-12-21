@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Pencil, RotateCcw } from 'lucide-react';
 import { formatDate, formatIsoDate, formatMoney } from '../lib/format';
 import type { Summary } from '../lib/periods';
+import { Spinner } from './ui';
 
 interface Props {
   title: string;
@@ -9,6 +10,8 @@ interface Props {
   received: boolean;
   receivedAt: Date | null;
   isCurrent: boolean;
+  /** The period document is still loading: its status and sums are not known yet. */
+  loading: boolean;
   disabled: boolean;
   summary: Summary;
   onPrev: () => void;
@@ -37,7 +40,11 @@ export function PeriodCard(p: Props) {
       />
 
       <div className="p-4">
-        {p.received ? (
+        {p.loading ? (
+          <div className="flex h-[124px] items-center justify-center">
+            <Spinner />
+          </div>
+        ) : p.received ? (
           <>
             <div className="text-xs font-medium uppercase tracking-wide text-emerald-400">
               Доход получен{p.receivedAt ? ` ${formatDate(p.receivedAt)}` : ''}
@@ -76,27 +83,28 @@ export function PeriodCard(p: Props) {
       </div>
 
       <div className="grid grid-cols-2 gap-px border-t border-slate-800 bg-slate-800">
-        <Tile label="Доход" value={p.summary.income} className="text-slate-100" />
-        <Tile label="Оплачено" value={p.summary.paid} className="text-emerald-400" />
-        <Tile label="Осталось оплатить" value={p.summary.unpaid} className="text-amber-400" />
+        <Tile label="Доход" value={p.summary.income} loading={p.loading} className="text-slate-100" />
+        <Tile label="Оплачено" value={p.summary.paid} loading={p.loading} className="text-emerald-400" />
+        <Tile label="Осталось оплатить" value={p.summary.unpaid} loading={p.loading} className="text-amber-400" />
         <Tile
           label="Свободно"
           value={p.summary.free}
+          loading={p.loading}
           className={p.summary.free < 0 ? 'text-rose-400' : 'text-sky-400'}
         />
       </div>
       <div className="h-1 bg-slate-800" aria-hidden>
-        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${progress}%` }} />
+        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${p.loading ? 0 : progress}%` }} />
       </div>
     </section>
   );
 }
 
-function Tile({ label, value, className }: { label: string; value: number; className: string }) {
+function Tile({ label, value, loading, className }: { label: string; value: number; loading: boolean; className: string }) {
   return (
     <div className="bg-slate-900 px-4 py-3">
       <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${className}`}>{formatMoney(value)}</div>
+      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${loading ? 'text-slate-600' : className}`}>{loading ? '…' : formatMoney(value)}</div>
     </div>
   );
 }
@@ -108,13 +116,16 @@ export interface PeriodNavProps {
   onNext: () => void;
   onGoCurrent: () => void;
   onMakeCurrent?: () => void;
+  /** Arrow labels when they step by more than one payout. */
+  prevLabel?: string;
+  nextLabel?: string;
 }
 
 /** ‹ Period title › with "current" mark — shared by the payments card and the wallet. */
 export function PeriodNav(n: PeriodNavProps) {
   return (
     <div className="flex items-center gap-1 border-b border-slate-800 px-2 py-2">
-      <button className="icon-btn" onClick={n.onPrev} aria-label="Предыдущий период">
+      <button className="icon-btn" onClick={n.onPrev} aria-label={n.prevLabel ?? 'Предыдущий период'} title={n.prevLabel}>
         <ChevronLeft className="h-5 w-5" />
       </button>
       <div className="min-w-0 flex-1 text-center">
@@ -134,7 +145,7 @@ export function PeriodNav(n: PeriodNavProps) {
           </div>
         )}
       </div>
-      <button className="icon-btn" onClick={n.onNext} aria-label="Следующий период">
+      <button className="icon-btn" onClick={n.onNext} aria-label={n.nextLabel ?? 'Следующий период'} title={n.nextLabel}>
         <ChevronRight className="h-5 w-5" />
       </button>
     </div>

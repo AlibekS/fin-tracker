@@ -33,6 +33,10 @@ describe('planTemplateSync', () => {
     expect(plan).toEqual({ create: [], update: [], remove: [] });
   });
 
+  it('keeps a hand-edited expense when its template is deleted or moved to the other payout', () => {
+    expect(planTemplateSync([], [exp('gone', 1, { custom: true })], []).remove).toEqual([]);
+  });
+
   it('does not re-add templates removed from the period', () => {
     expect(planTemplateSync([tpl('a', 100)], [], ['a']).create).toEqual([]);
   });

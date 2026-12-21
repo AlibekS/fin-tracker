@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CATEGORIES, categoryColor, categoryTotals, dayLabel, foldSlices, groupByDate, rangeFilter, rangeTitle,
-  sortTransactions, summarizeWallet,
+  DEFAULT_CATEGORIES, OTHER_SLICE, categoryColor, categoryTotals, dayLabel, defaultTxDate, foldSlices, groupByDate,
+  highlightedSlice, rangeFilter, rangeTitle, sortTransactions, summarizeWallet,
 } from './spending';
 import { ICONS } from './icons';
 
@@ -68,9 +68,18 @@ describe('categoryTotals / foldSlices', () => {
     expect(foldSlices(items, 3)).toHaveLength(3);
     const folded = foldSlices(items, 2);
     expect(folded).toEqual([
-      { categoryId: 'home', total: 2000, share: 0.5 },
-      { categoryId: null, total: 2000, share: 0.5 },
+      { categoryId: 'home', total: 2000, count: 1, share: 0.5 },
+      { categoryId: null, total: 2000, count: 3, share: 0.5 },
     ]);
+  });
+
+  it('a folded category highlights the "other" slice; nothing selected → nothing highlighted', () => {
+    const folded = foldSlices(categoryTotals(txs, 'expense').items, 2);
+    expect(highlightedSlice('home', folded)).toBe('home');
+    expect(highlightedSlice('taxi', folded)).toBe(OTHER_SLICE);
+    expect(highlightedSlice(OTHER_SLICE, folded)).toBe(OTHER_SLICE);
+    expect(highlightedSlice(null, folded)).toBeNull();
+    expect(highlightedSlice('gone', foldSlices(categoryTotals(txs, 'expense').items))).toBeNull();
   });
 });
 
@@ -94,6 +103,19 @@ describe('lists', () => {
     expect(dayLabel('2026-12-31', '2027-01-01')).toBe('Вчера');
     expect(dayLabel('2026-12-18', '2026-12-21')).toBe('18 декабря, пятница');
     expect(dayLabel('2025-12-18', '2026-12-21')).toBe('18 декабря 2025, четверг');
+  });
+});
+
+describe('defaultTxDate', () => {
+  const s = { avans: { income: 0, day: 25 }, salary: { income: 0, day: 10 } };
+  it('current period → today, even before its payout arrives', () => {
+    expect(defaultTxDate({ year: 2026, month: 12, kind: 'avans' }, true, '2026-12-21', s)).toBe('2026-12-21');
+  });
+  it('another period → today if inside its time, else its payout date', () => {
+    // avans(Dec) lives 25.12 → 10.01
+    expect(defaultTxDate({ year: 2026, month: 12, kind: 'avans' }, false, '2027-01-03', s)).toBe('2027-01-03');
+    expect(defaultTxDate({ year: 2026, month: 12, kind: 'salary' }, false, '2026-12-21', s)).toBe('2027-01-10');
+    expect(defaultTxDate({ year: 2026, month: 11, kind: 'avans' }, false, '2026-12-21', s)).toBe('2026-11-25');
   });
 });
 

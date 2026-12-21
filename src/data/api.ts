@@ -1,14 +1,14 @@
 import type { User } from 'firebase/auth';
 import {
-  addDoc, arrayUnion, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc,
-  updateDoc, writeBatch,
+  addDoc, arrayUnion, deleteDoc, doc, getDoc, getDocs, orderBy, query, runTransaction, serverTimestamp, setDoc,
+  updateDoc, writeBatch, type Timestamp,
 } from 'firebase/firestore';
 import { getFirebase } from '../firebase';
 import { dueDateIso, type PeriodKey, periodId, parsePeriodId } from '../lib/periods';
 import { planTemplateSync, templateExpenseId } from '../lib/sync';
 import { DEFAULT_CATEGORIES } from '../lib/spending';
 import {
-  DEFAULT_SETTINGS, type Category, type Expense, type PayKind, type PaySettings, type Settings, type Template, type Transaction,
+  type Category, type Expense, type PayKind, type PaySettings, type Settings, type Template, type Transaction,
 } from '../lib/types';
 import { toExpense, toPeriod } from './convert';
 import {
@@ -20,7 +20,11 @@ const db = () => getFirebase().db;
 
 // ---------- profile ----------
 
-/** Creates users/{uid} (+ default settings) on first sign-in, refreshes name/avatar afterwards. */
+/**
+ * Creates users/{uid} on first sign-in, refreshes name/avatar afterwards.
+ * Settings are not written here: a missing settings doc already reads as the defaults, and writing the
+ * defaults would wipe real settings whenever the profile doc happens to be missing.
+ */
 export async function ensureProfile(user: User): Promise<void> {
   const ref = userRef(user.uid);
   const profile = {
@@ -34,10 +38,7 @@ export async function ensureProfile(user: User): Promise<void> {
     await setDoc(ref, profile, { merge: true });
     return;
   }
-  const batch = writeBatch(db());
-  batch.set(ref, { ...profile, createdAt: serverTimestamp() });
-  batch.set(settingsRef(user.uid), DEFAULT_SETTINGS, { merge: true });
-  await batch.commit();
+  await setDoc(ref, { ...profile, createdAt: serverTimestamp() }, { merge: true });
 }
 
 // ---------- settings ----------
@@ -96,6 +97,19 @@ export function createPeriod(uid: string, key: PeriodKey, settings: Settings, te
     batch.set(expenseRef(uid, pid, templateExpenseId(t.id)), templateToExpense(t));
   }
   return batch.commit();
+}
+
+/**
+ * Create the period only if the server confirms it does not exist yet (a transaction: needs the network,
+ * never overwrites a period made on another device). Used where creating it is a nicety, not a must.
+ */
+export function createPeriodIfMissing(uid: string, key: PeriodKey, settings: Settings, templates: Template[]) {
+  const pid = periodId(key);
+  return runTransaction(db(), async (tx) => {
+    if ((await tx.get(periodRef(uid, pid))).exists()) return;
+    tx.set(periodRef(uid, pid), { kind: key.kind, year: key.year, month: key.month, dueDate: dueDateIso(key, settings), createdAt: serverTimestamp() });
+    for (const t of templates.filter((t) => t.kind === key.kind)) tx.set(expenseRef(uid, pid, templateExpenseId(t.id)), templateToExpense(t));
+  });
 }
 
 function templateToExpense(t: Template) {
@@ -180,20 +194,33 @@ export async function syncPeriodWithTemplates(
   templates: Template[],
   expenses: Expense[],
   removedTemplateIds: string[],
+  { restoreRemoved = false }: { restoreRemoved?: boolean } = {},
 ) {
   const key = parsePeriodId(pid);
   if (!key) return;
   const plan = planTemplateSync(
     templates.filter((t) => t.kind === key.kind),
     expenses,
-    removedTemplateIds,
+    restoreRemoved ? [] : removedTemplateIds,
   );
-  if (!plan.create.length && !plan.update.length && !plan.remove.length) return;
+  const clearRemoved = restoreRemoved && removedTemplateIds.length > 0;
+  if (!plan.create.length && !plan.update.length && !plan.remove.length && !clearRemoved) return;
   const batch = writeBatch(db());
+  if (clearRemoved) batch.set(periodRef(uid, pid), { removedTemplateIds: [] }, { merge: true });
   for (const t of plan.create) batch.set(expenseRef(uid, pid, templateExpenseId(t.id)), templateToExpense(t));
   for (const u of plan.update) batch.update(expenseRef(uid, pid, u.id), u.patch);
   for (const id of plan.remove) batch.delete(expenseRef(uid, pid, id));
   await batch.commit();
+}
+
+/**
+ * "Apply templates to the period" button: reads the period as it is now (not as it was when the button was
+ * rendered — queued template syncs may have changed it) and brings back templates removed from it.
+ */
+export async function applyTemplatesToPeriod(uid: string, pid: string, templates: Template[]) {
+  const [period, exps] = await Promise.all([getDoc(periodRef(uid, pid)), getDocs(expensesCol(uid, pid))]);
+  if (!period.exists()) return;
+  await syncPeriodWithTemplates(uid, pid, templates, exps.docs.map(toExpense), toPeriod(period).removedTemplateIds, { restoreRemoved: true });
 }
 
 /**
@@ -248,9 +275,9 @@ export type TransactionInput = Pick<Transaction, 'type' | 'amount' | 'categoryId
 
 export const newTransactionId = (uid: string) => doc(transactionsCol(uid)).id;
 
-/** Also used to restore a deleted operation (same id → undo is exact). */
-export function saveTransaction(uid: string, id: string, input: TransactionInput) {
-  return setDoc(transactionRef(uid, id), { ...input, createdAt: serverTimestamp() });
+/** Also used to restore a deleted operation: same id and original createdAt, so it returns to its place. */
+export function saveTransaction(uid: string, id: string, input: TransactionInput, createdAt?: Timestamp) {
+  return setDoc(transactionRef(uid, id), { ...input, createdAt: createdAt ?? serverTimestamp() });
 }
 
 export function updateTransaction(uid: string, id: string, patch: Partial<TransactionInput>) {

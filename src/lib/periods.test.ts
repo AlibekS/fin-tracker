@@ -77,6 +77,14 @@ describe('unusual payout days', () => {
     expect(payDaysError(30, 10)).not.toBeNull();
   });
 
+  it('compares by due date, so an upcoming payout can be current and stays current', () => {
+    // on 15.12: avans(Dec) was due 10.12, salary(Nov) is due 25.12
+    expect(canBeCurrent({ year: 2026, month: 11, kind: 'salary' }, '2026-12-15', odd)).toBe(true);
+    expect(periodId(resolveCurrentKey('2026-11-salary', '2026-12-15', odd))).toBe('2026-11-salary');
+    expect(periodId(resolveCurrentKey('2026-11-salary', '2026-12-26', odd))).toBe('2026-11-salary');
+    expect(periodId(resolveCurrentKey('2026-11-avans', '2026-12-15', odd))).toBe('2026-12-avans');
+  });
+
   it('only allows periods from the latest due payout onward to be made current', () => {
     expect(canBeCurrent({ year: 2026, month: 11, kind: 'avans' }, '2026-12-09', s)).toBe(true);
     expect(canBeCurrent({ year: 2026, month: 10, kind: 'salary' }, '2026-12-09', s)).toBe(false);
@@ -107,6 +115,21 @@ describe('format', () => {
     expect(parseAmount('')).toBeNaN();
     expect(parseAmount('abc')).toBeNaN();
     expect(formatAmountInput('0012000')).toBe('12 000');
+  });
+
+  it('pasted amounts with a fraction are rounded, not multiplied by 100', () => {
+    expect(formatAmountInput('1 690,00 ₸')).toBe('1 690');
+    expect(formatAmountInput('15 450,50')).toBe('15 451');
+    expect(formatAmountInput('15450.4')).toBe('15 450');
+    expect(formatAmountInput('1.690')).toBe('1 690'); // three digits after a dot: a thousands group
+    expect(formatAmountInput('1690,')).toBe('1 690');
+    expect(parseAmount('1 690,50')).toBe(1691);
+  });
+
+  it('caps amounts at 12 digits, so they never lose precision or turn into 1e+21', () => {
+    expect(formatAmountInput('1'.repeat(22))).toBe('111 111 111 111');
+    expect(formatAmountInput('12345678901234567')).toBe('123 456 789 012');
+    expect(parseAmount(formatAmountInput('9'.repeat(30)))).toBe(999999999999);
   });
 });
 
