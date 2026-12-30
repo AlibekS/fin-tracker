@@ -11,6 +11,7 @@ import {
 } from '../lib/periods';
 import { templateExpenseId } from '../lib/sync';
 import type { Expense, Template } from '../lib/types';
+import { BankTab } from './BankTab';
 import { BottomNav, type Tab } from './BottomNav';
 import { ExpenseForm } from './ExpenseForm';
 import { PaidList, UnpaidList } from './ExpenseLists';
@@ -305,6 +306,8 @@ export function MainScreen({ user, onLogout }: { user: User; onLogout: () => voi
                 onError={onError}
               />
             )}
+
+            {tab === 'bank' && <BankTab uid={uid} settings={settings} today={today} onError={onError} />}
 
             {tab === 'templates' && <TemplatesTab templates={templates} settings={settings} syncTarget={syncTarget} {...templateActions} />}
 

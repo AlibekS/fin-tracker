@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { DEFAULT_SETTINGS, type Category, type Expense, type Period, type Settings, type Template, type Transaction } from '../lib/types';
 import { rangeFilterKey, sortTransactions, type RangeFilter } from '../lib/spending';
 import { sortExpenses } from '../lib/periods';
 import { toCategory, toExpense, toPeriod, toSettings, toTemplate, toTransaction } from './convert';
 import { categoriesCol, expensesCol, periodRef, settingsRef, templatesCol, transactionsCol } from './refs';
-import { historyQuery } from './api';
+import { historyQuery, markCategoriesSeeded, seedCategories } from './api';
 
 type OnError = (e: Error) => void;
 
@@ -126,6 +126,24 @@ export function useCategories(uid: string, onError: OnError) {
     [uid],
   );
   return state;
+}
+
+/**
+ * Default categories, once per user, decided on server data only (a fresh device never seeds twice).
+ * Seed when none of the defaults exist yet, even if the user already made own categories offline;
+ * defaults have fixed ids, so seeding never touches the user's own ones. Retried after a failure.
+ */
+export function useSeedCategories(uid: string, seeded: boolean, { categories, synced }: { categories: Category[]; synced: boolean }, onError: OnError) {
+  const seeding = useRef(false);
+  useEffect(() => {
+    if (seeded || !synced || seeding.current) return;
+    seeding.current = true;
+    const hasDefaults = categories.some((c) => c.id.startsWith('def-'));
+    (hasDefaults ? markCategoriesSeeded(uid) : seedCategories(uid)).catch((e) => {
+      seeding.current = false;
+      onError(e);
+    });
+  }, [seeded, synced]);
 }
 
 /** Wallet operations of one period, or of every period whose id starts with a prefix (month / year). */

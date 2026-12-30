@@ -40,6 +40,51 @@ export function TypeSwitch({ value, onChange, className = '' }: { value: TxType;
   );
 }
 
+/** Pick a category, or create a new one. */
+export function CategoryGrid({
+  options,
+  value,
+  onChange,
+  onCreate,
+}: {
+  options: Category[];
+  value: string | null;
+  onChange: (id: string) => void;
+  onCreate: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-4 gap-1.5">
+      {options.map((c) => {
+        const active = c.id === value;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => onChange(c.id)}
+            aria-pressed={active}
+            className={`flex min-w-0 flex-col items-center gap-1 rounded-xl border px-1 py-2 transition active:scale-95 ${
+              active ? 'border-emerald-500 bg-emerald-500/10' : 'border-transparent hover:bg-slate-800'
+            }`}
+          >
+            <CategoryIcon category={c} />
+            <span className={`w-full truncate text-center text-[11px] ${active ? 'text-white' : 'text-slate-400'}`}>{c.name}</span>
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        onClick={onCreate}
+        className="flex flex-col items-center gap-1 rounded-xl border border-dashed border-slate-700 px-1 py-2 text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
+      >
+        <span className="flex h-10 w-10 items-center justify-center">
+          <Plus className="h-5 w-5" />
+        </span>
+        <span className="text-[11px]">Новая</span>
+      </button>
+    </div>
+  );
+}
+
 export interface CategoryFormValue {
   name: string;
   icon: string;

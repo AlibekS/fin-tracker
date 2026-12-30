@@ -8,7 +8,7 @@ import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc,
+  arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -29,6 +29,12 @@ const expense = { name: 'Аиде', amount: 25000, icon: 'gift', templateId: nul
 const category = { name: 'Продукты', icon: 'basket', color: 2, type: 'expense', order: 0, archived: false };
 const operation = { type: 'expense', amount: 1500, categoryId: 'def-groceries', note: 'Magnum', date: '2026-12-21', periodId: '2026-12-avans' };
 
+const bankOp = {
+  bank: 'kaspi', account: '0001', date: '2026-12-18', amount: -150050, fee: 0, kind: 'Покупка', details: 'MAGNUM', key: 'MAGNUM',
+  flow: 'spend', categoryId: 'def-groceries', label: '', pairId: null, noPair: false, manual: false,
+};
+const bankRule = { key: 'MAGNUM', direction: 'out', amount: null, flow: 'spend', categoryId: 'def-groceries', label: '' };
+
 beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
@@ -40,6 +46,8 @@ beforeEach(async () => {
     await setDoc(doc(db, 'users/alice/periods/2026-12-avans/expenses/e1'), expense);
     await setDoc(doc(db, 'users/alice/categories/c1'), category);
     await setDoc(doc(db, 'users/alice/transactions/x1'), { ...operation, createdAt: Timestamp.now() });
+    await setDoc(doc(db, 'users/alice/bankOps/b1'), { ...bankOp, createdAt: Timestamp.now() });
+    await setDoc(doc(db, 'users/alice/bankRules/r1'), { ...bankRule, createdAt: Timestamp.now() });
   });
 });
 
@@ -79,6 +87,10 @@ describe('another signed-in user', () => {
     await assertFails(deleteDoc(doc(db, 'users/alice/templates/t1')));
     await assertFails(getDocs(collection(db, 'users/alice/transactions')));
     await assertFails(getDocs(collection(db, 'users/alice/categories')));
+    await assertFails(getDocs(collection(db, 'users/alice/bankOps')));
+    await assertFails(getDocs(collection(db, 'users/alice/bankRules')));
+    await assertFails(setDoc(doc(db, 'users/alice/bankOps/evil'), { ...bankOp, createdAt: serverTimestamp() }));
+    await assertFails(deleteDoc(doc(db, 'users/alice/bankOps/b1')));
     await assertFails(setDoc(doc(db, 'users/alice/transactions/evil'), { ...operation, createdAt: serverTimestamp() }));
     await assertFails(getDocs(collection(db, 'users')));
   });
@@ -165,6 +177,51 @@ describe('every write the app makes is accepted', () => {
     await assertSucceeds(updateDoc(at(db, x), { amount: 2000, categoryId: 'c1', note: 'обед', date: '2026-12-20', periodId: '2026-11-salary' }));
     await assertSucceeds(deleteDoc(at(db, x)));
     await assertSucceeds(setDoc(at(db, x), { ...operation, createdAt: Timestamp.fromDate(new Date('2026-12-01')) }));
+  });
+});
+
+describe('bank', () => {
+  it('saves a full batch of operations, edits their use, deletes', async () => {
+    const db = alice();
+    const batch = writeBatch(db);
+    for (let i = 0; i < 200; i++) batch.set(at(db, `users/alice/bankOps/n${i}`), { ...bankOp, createdAt: serverTimestamp() });
+    await assertSucceeds(batch.commit());
+    const b = at(db, 'users/alice/bankOps/b1');
+    await assertSucceeds(updateDoc(b, { flow: 'credit', categoryId: null, label: 'Банк', manual: true }));
+    await assertSucceeds(updateDoc(b, { flow: 'own', categoryId: null, pairId: 'halyk-1' }));
+    await assertSucceeds(updateDoc(b, { flow: 'ask', categoryId: null, pairId: null, noPair: true }));
+    await assertSucceeds(deleteDoc(b));
+  });
+
+  it('what the bank printed cannot be changed afterwards', async () => {
+    const b = at(alice(), 'users/alice/bankOps/b1');
+    await assertFails(updateDoc(b, { amount: -1 }));
+    await assertFails(updateDoc(b, { date: '2026-12-19' }));
+    await assertFails(updateDoc(b, { details: 'другое' }));
+  });
+
+  it('rejects bad operations', async () => {
+    const db = alice();
+    const bad = async (patch: Record<string, unknown>) =>
+      assertFails(setDoc(at(db, 'users/alice/bankOps/bad'), { ...bankOp, createdAt: serverTimestamp(), ...patch }));
+    for (const patch of [
+      { amount: 0 }, { amount: 10.5 }, { amount: '100' }, { fee: -1 }, { bank: 'other' }, { date: '18.12.2026' }, { flow: 'gift' },
+      { categoryId: '' }, { details: 'x'.repeat(121) }, { key: '' }, { label: 'x'.repeat(41) }, { manual: 'yes' }, { iin: '000000000000' },
+    ]) await bad(patch);
+    const { flow: _flow, ...noFlow } = bankOp;
+    await assertFails(setDoc(at(db, 'users/alice/bankOps/bad'), { ...noFlow, createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(at(db, 'users/alice/bankOps/b1'), { flow: 'gift' }));
+  });
+
+  it('rules: create, replace, delete; bad ones are rejected', async () => {
+    const db = alice();
+    const r = at(db, 'users/alice/bankRules/r2');
+    await assertSucceeds(setDoc(r, { ...bankRule, createdAt: serverTimestamp() }));
+    await assertSucceeds(setDoc(r, { ...bankRule, amount: 2500000, flow: 'credit', categoryId: null, label: 'Банк', createdAt: serverTimestamp() }));
+    await assertSucceeds(deleteDoc(r));
+    for (const patch of [{ amount: -5 }, { amount: 0 }, { direction: 'both' }, { flow: 'x' }, { key: ' ' }, { extra: 1 }]) {
+      await assertFails(setDoc(r, { ...bankRule, createdAt: serverTimestamp(), ...patch }));
+    }
   });
 });
 

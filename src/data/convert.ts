@@ -2,6 +2,8 @@ import type { DocumentData, DocumentSnapshot, QueryDocumentSnapshot } from 'fire
 import {
   DEFAULT_SETTINGS, type Category, type Expense, type PayKind, type Period, type Settings, type Template, type Transaction, type TxType,
 } from '../lib/types';
+import { FLOW_LABEL } from '../lib/bank/classify';
+import type { BankOp, BankRule, Flow } from '../lib/bank/types';
 import { DEFAULT_ICON } from '../lib/icons';
 
 type Snap = QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>;
@@ -84,5 +86,43 @@ export function toTransaction(s: Snap): Transaction {
     date: str(d.date),
     periodId: str(d.periodId),
     createdAt: d.createdAt,
+  };
+}
+
+const strOrNull = (v: unknown) => (typeof v === 'string' ? v : null);
+const flow = (v: unknown): Flow => (typeof v === 'string' && v in FLOW_LABEL ? (v as Flow) : 'ask');
+
+export function toBankOp(s: Snap): BankOp {
+  const d = data(s);
+  return {
+    id: s.id,
+    bank: d.bank === 'halyk' ? 'halyk' : 'kaspi',
+    account: str(d.account),
+    date: str(d.date),
+    amount: num(d.amount),
+    fee: num(d.fee),
+    kind: str(d.kind),
+    details: str(d.details),
+    key: str(d.key),
+    flow: flow(d.flow),
+    categoryId: strOrNull(d.categoryId),
+    label: str(d.label),
+    pairId: strOrNull(d.pairId),
+    noPair: d.noPair === true,
+    manual: d.manual === true,
+    createdAt: d.createdAt,
+  };
+}
+
+export function toBankRule(s: Snap): BankRule {
+  const d = data(s);
+  return {
+    id: s.id,
+    key: str(d.key),
+    direction: d.direction === 'in' ? 'in' : 'out',
+    amount: typeof d.amount === 'number' ? d.amount : null,
+    flow: flow(d.flow),
+    categoryId: strOrNull(d.categoryId),
+    label: str(d.label),
   };
 }

@@ -16,4 +16,8 @@ export const expenseRef = (uid: string, pid: string, id: string) =>
 export const categoriesCol = (uid: string) => collection(db(), 'users', uid, 'categories');
 export const categoryRef = (uid: string, id: string) => doc(db(), 'users', uid, 'categories', id);
 export const transactionsCol = (uid: string) => collection(db(), 'users', uid, 'transactions');
+export const bankOpsCol = (uid: string) => collection(db(), 'users', uid, 'bankOps');
+export const bankOpRef = (uid: string, id: string) => doc(db(), 'users', uid, 'bankOps', id);
+export const bankRulesCol = (uid: string) => collection(db(), 'users', uid, 'bankRules');
+export const bankRuleRef = (uid: string, id: string) => doc(db(), 'users', uid, 'bankRules', id);
 export const transactionRef = (uid: string, id: string) => doc(db(), 'users', uid, 'transactions', id);

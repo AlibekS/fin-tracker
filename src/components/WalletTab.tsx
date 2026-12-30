@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Info, Minus, Plus, ReceiptText, Settings2 } from 'lucide-react';
 import * as api from '../data/api';
-import { useCategories, useTransactions } from '../data/hooks';
-import { formatMoney } from '../lib/format';
+import { useCategories, useSeedCategories, useTransactions } from '../data/hooks';
+import { formatMoney, opsCount, percent } from '../lib/format';
 import { parsePeriodId, periodId, shiftKey, type PeriodKey } from '../lib/periods';
 import {
   NEUTRAL_COLOR, OTHER_SLICE, RANGE_LABEL, categoryColor, categoryTotals, dayLabel, defaultTxDate, foldSlices, groupByDate,
@@ -40,16 +40,6 @@ type Dialog = { type: 'add'; tx: TxType } | { type: 'edit'; t: Transaction } | {
 const NAV_STEP: Record<SpendRange, number> = { period: 1, month: 2, year: 24 };
 const MISSING = { name: 'Без категории' };
 
-function plural(n: number, one: string, few: string, many: string) {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-}
-const opsCount = (n: number) => `${n} ${plural(n, 'операция', 'операции', 'операций')}`;
-const percent = (share: number) => (share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`);
-
 export function WalletTab({ uid, settings, periodKey, isCurrent, nav, onView, onPeriodUsed, free, received, periodLoading, today, onError }: Props) {
   const toast = useToast();
   const run = useCallback((p: Promise<unknown>) => void p.catch(onError), [onError]);
@@ -66,19 +56,7 @@ export function WalletTab({ uid, settings, periodKey, isCurrent, nav, onView, on
   const { transactions: periodTxs, loading: periodTxLoading } = useTransactions(uid, { periodId: pid }, onError);
   const { transactions, loading: txLoading } = useTransactions(uid, rangeFilter(periodKey, range), onError);
 
-  // Default categories, once per user, decided on server data only (a fresh device never seeds twice).
-  // Seed when none of the defaults exist yet, even if the user already made own categories offline;
-  // defaults have fixed ids, so seeding never touches the user's own ones. Retried after a failure.
-  const seeding = useRef(false);
-  useEffect(() => {
-    if (settings.categoriesSeeded || !synced || seeding.current) return;
-    seeding.current = true;
-    const hasDefaults = categories.some((c) => c.id.startsWith('def-'));
-    (hasDefaults ? api.markCategoriesSeeded(uid) : api.seedCategories(uid)).catch((e) => {
-      seeding.current = false;
-      onError(e);
-    });
-  }, [settings.categoriesSeeded, synced]);
+  useSeedCategories(uid, settings.categoriesSeeded, { categories, synced }, onError);
 
   useEffect(() => setSelected(null), [pid, range, chartType]);
 
