@@ -166,6 +166,58 @@ service cloud.firestore {
         && (!('createdAt' in k) || d.createdAt is timestamp);
     }
 
+    // ---------- bank operations: users/{uid}/bankOps/{id} ----------
+
+    // Tiyn (1/100 ₸), signed: money in is positive.
+    function isTiyn(v) {
+      return v is int && v != 0 && v > -100000000000000 && v < 100000000000000;
+    }
+    function isFlow(v) {
+      return v in ['salary', 'people_in', 'loan_in', 'other_in', 'spend', 'people_out', 'cash', 'credit', 'debt', 'fee',
+        'other_out', 'own', 'cancelled', 'ask'];
+    }
+    function isIdOrNull(v) {
+      return v == null || isId(v);
+    }
+    // What the bank printed. Written once: an update may only change how the operation is treated.
+    function validBankFacts() {
+      let d = request.resource.data;
+      return d.bank in ['kaspi', 'halyk']
+        && isText(d.account, 8)
+        && isDate(d.date)
+        && isTiyn(d.amount)
+        && d.fee is int && d.fee >= 0 && d.fee < 100000000000000
+        && isName(d.kind, 60)
+        && isText(d.details, 120)
+        && isName(d.key, 100)
+        && d.createdAt is timestamp;
+    }
+    function validBankUse(k) {
+      let d = request.resource.data;
+      return (!('flow' in k) || isFlow(d.flow))
+        && (!('categoryId' in k) || isIdOrNull(d.categoryId))
+        && (!('label' in k) || isText(d.label, 40))
+        && (!('pairId' in k) || isIdOrNull(d.pairId))
+        && (!('noPair' in k) || d.noPair is bool)
+        && (!('manual' in k) || d.manual is bool);
+    }
+
+    // ---------- bank rules: users/{uid}/bankRules/{id} ----------
+
+    // Always written as a whole.
+    function validBankRule() {
+      let d = request.resource.data;
+      let fields = ['key', 'direction', 'amount', 'flow', 'categoryId', 'label', 'createdAt'];
+      return d.keys().hasOnly(fields) && d.keys().hasAll(fields)
+        && isName(d.key, 100)
+        && d.direction in ['in', 'out']
+        && (d.amount == null || (isTiyn(d.amount) && d.amount > 0))
+        && isFlow(d.flow)
+        && isIdOrNull(d.categoryId)
+        && isText(d.label, 40)
+        && d.createdAt is timestamp;
+    }
+
     // ---------- paths ----------
 
     // Reading: anything of one's own.
@@ -215,6 +267,20 @@ service cloud.firestore {
         allow create: if isOwner(uid) && validTransaction(created())
           && created().hasAll(['type', 'amount', 'categoryId', 'note', 'date', 'periodId', 'createdAt']);
         allow update: if isOwner(uid) && validTransaction(changed());
+      }
+
+      match /bankOps/{id} {
+        allow delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validBankFacts() && validBankUse(created())
+          && created().hasOnly(['bank', 'account', 'date', 'amount', 'fee', 'kind', 'details', 'key', 'flow', 'categoryId', 'label', 'pairId', 'noPair', 'manual', 'createdAt'])
+          && created().hasAll(['bank', 'account', 'date', 'amount', 'fee', 'kind', 'details', 'key', 'flow', 'categoryId', 'label', 'pairId', 'noPair', 'manual', 'createdAt']);
+        allow update: if isOwner(uid) && validBankUse(changed())
+          && changed().hasOnly(['flow', 'categoryId', 'label', 'pairId', 'noPair', 'manual']);
+      }
+
+      match /bankRules/{id} {
+        allow delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validBankRule();
       }
     }
     // Everything outside users/{uid} is closed (Firestore denies by default).

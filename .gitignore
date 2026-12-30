@@ -14,6 +14,10 @@ exports/
 *.export.json
 *-export.json
 *.csv
+*.xls
+*.xlsx
+# Bank statements
+*.pdf
 
 # Firebase local state
 .firebase/
